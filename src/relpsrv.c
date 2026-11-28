@@ -104,7 +104,8 @@ relpSrvDestruct(relpSrv_t **ppThis)
  * has been started. In that case, races can happen.
  * rgerhards, 2013-06-18
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvAddPermittedPeer(relpSrv_t *const pThis, char *peer)
 {
 	char **newName;
@@ -131,7 +132,8 @@ finalize_it:
 /* set the user pointer. Whatever value the user provides is accepted.
  * rgerhards, 2008-07-08
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetUsrPtr(relpSrv_t *const pThis, void *pUsr)
 {
 	ENTER_RELPFUNC;
@@ -140,7 +142,8 @@ relpSrvSetUsrPtr(relpSrv_t *const pThis, void *pUsr)
 	LEAVE_RELPFUNC;
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetMaxDataSize(relpSrv_t *const pThis, size_t bytes)
 {
 	RELPOBJ_assert(pThis, Srv);
@@ -157,7 +160,8 @@ relpSrvGetReceiveLimit(const relpSrv_t *const pThis)
 	return pThis->receiveLimit.configured ? pThis->receiveLimit.bytes : RELP_DFLT_MAX_DATA_SIZE;
 }
 
-PART_OF_API relpRetVal LIBRELP_ATTR_NONNULL()
+PART_OF_API
+relpRetVal LIBRELP_ATTR_NONNULL()
 relpSrvSetOversizeMode(relpSrv_t *const pThis, const int oversizeMode)
 {
 	ENTER_RELPFUNC;
@@ -192,7 +196,8 @@ relpSrvSetEndpointString(unsigned char **const current, const unsigned char *con
 }
 
 /* NULL selects the default RELP service. */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetLstnPort(relpSrv_t *const pThis, unsigned char *pLstnPort)
 {
 	RELPOBJ_assert(pThis, Srv);
@@ -200,7 +205,8 @@ relpSrvSetLstnPort(relpSrv_t *const pThis, unsigned char *pLstnPort)
 }
 
 /* NULL leaves the node unspecified so the listener can bind wildcard addresses. */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetLstnAddr(relpSrv_t *const pThis, unsigned char *pLstnAddr)
 {
 	RELPOBJ_assert(pThis, Srv);
@@ -208,7 +214,8 @@ relpSrvSetLstnAddr(relpSrv_t *const pThis, unsigned char *pLstnAddr)
 }
 
 /* mode==NULL is valid and means "no change" */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetAuthMode(relpSrv_t *const pThis, char *mode)
 {
 	ENTER_RELPFUNC;
@@ -244,7 +251,8 @@ relpSrvSetFamily(relpSrv_t *const pThis, int ai_family)
 /* set the GnuTLS priority string. Providing NULL does re-set
  * any previously set string. -- rgerhards, 2013-06-12
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetGnuTLSPriString(relpSrv_t *const pThis, char *pristr)
 {
 	ENTER_RELPFUNC;
@@ -260,7 +268,8 @@ finalize_it:
 	LEAVE_RELPFUNC;
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetCACert(relpSrv_t *const pThis, char *cert)
 {
 	ENTER_RELPFUNC;
@@ -275,7 +284,8 @@ relpSrvSetCACert(relpSrv_t *const pThis, char *cert)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetOwnCert(relpSrv_t *const pThis, char *cert)
 {
 	ENTER_RELPFUNC;
@@ -290,7 +300,8 @@ relpSrvSetOwnCert(relpSrv_t *const pThis, char *cert)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetPrivKey(relpSrv_t *const pThis, char *cert)
 {
 	ENTER_RELPFUNC;
@@ -306,7 +317,8 @@ finalize_it:
 	LEAVE_RELPFUNC;
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvSetTlsConfigCmd(relpSrv_t *const pThis, char *cfgcmd)
 {
 	ENTER_RELPFUNC;
@@ -321,12 +333,14 @@ relpSrvSetTlsConfigCmd(relpSrv_t *const pThis, char *cfgcmd)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API void
+PART_OF_API
+void
 relpSrvSetDHBits(relpSrv_t *const pThis, int bits)
 {
 	pThis->dhBits = bits;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvEnableTLS2(relpSrv_t *const pThis)
 {
 	ENTER_RELPFUNC;
@@ -337,7 +351,8 @@ relpSrvEnableTLS2(relpSrv_t *const pThis)
 #endif /* !(defined(ENABLE_TLS) || defined(ENABLE_TLS_OPENSSL)) */
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpSrvEnableTLSZip2(relpSrv_t *const pThis)
 {
 	ENTER_RELPFUNC;
@@ -348,18 +363,21 @@ relpSrvEnableTLSZip2(relpSrv_t *const pThis)
 #endif /* !(defined(ENABLE_TLS) || defined(ENABLE_TLS_OPENSSL)) */
 	LEAVE_RELPFUNC;
 }
-PART_OF_API void
+PART_OF_API
+void
 relpSrvEnableTLS(relpSrv_t *const pThis)
 {
 	relpSrvEnableTLS2(pThis);
 }
-PART_OF_API void
+PART_OF_API
+void
 relpSrvEnableTLSZip(relpSrv_t *const pThis)
 {
 	relpSrvEnableTLSZip2(pThis);
 }
 
-PART_OF_API void
+PART_OF_API
+void
 relpSrvSetKeepAlive(relpSrv_t *const pThis,
 	const int bEnabled,
 	const int iKeepAliveIntvl,
