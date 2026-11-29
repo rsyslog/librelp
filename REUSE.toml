@@ -93,3 +93,12 @@ SPDX-FileCopyrightText = [
   "Free Software Foundation, Inc.",
 ]
 SPDX-License-Identifier = "Apache-2.0 AND FSFULLR"
+
+# Provenance note for doc/relp.md (the RELP specification; the file carries
+# its own SPDX header): it was regenerated with pandoc from the original
+# doc/relp.html in commit 01aef00. doc/relp.html was written entirely by
+# Rainer Gerhards (2008-2009, 347 of 347 lines). "git blame" still shows
+# about 300 lines from c2a9c58 (an earlier format-only Markdown conversion)
+# only because pandoc reproduces those lines byte for byte; their content
+# comes from doc/relp.html. Method and checks: see the commit message of
+# 01aef00.
