@@ -14,17 +14,6 @@
 #include "librelp.h"
 #include "tcp.h"
 
-#if OPENSSL_VERSION_NUMBER < 0x10100000L
-
-int
-main(void)
-{
-	/* OPENSSL_init_ssl() and TLS_{client,server}_method() require OpenSSL 1.1. */
-	return 77;
-}
-
-#else
-
 static void
 check_ssl(int ok, const char *what)
 {
@@ -113,5 +102,3 @@ main(void)
 	SSL_CTX_free(server_ctx);
 	return 0;
 }
-
-#endif

@@ -17,21 +17,6 @@
 
 #include <string.h>
 
-/* GnuTLS used the MAC API for digest enumeration before 3.2.2. */
-#if GNUTLS_VERSION_NUMBER < 0x030202
-typedef gnutls_mac_algorithm_t fingerprintDigestId_t;
-#define FINGERPRINT_DIGEST_UNKNOWN GNUTLS_MAC_UNKNOWN
-static const fingerprintDigestId_t *
-fingerprintDigestList(void)
-{
-	return gnutls_mac_list();
-}
-static const char *
-fingerprintDigestGetName(const fingerprintDigestId_t id)
-{
-	return gnutls_mac_get_name(id);
-}
-#else
 typedef gnutls_digest_algorithm_t fingerprintDigestId_t;
 #define FINGERPRINT_DIGEST_UNKNOWN GNUTLS_DIG_UNKNOWN
 static const fingerprintDigestId_t *
@@ -44,7 +29,6 @@ fingerprintDigestGetName(const fingerprintDigestId_t id)
 {
 	return gnutls_digest_get_name(id);
 }
-#endif
 
 /* Twice the largest digest GnuTLS currently offers (64 bytes for SHA512 and
  * SHA3-512). If a digest does not fit, GnuTLS reports an error and pins

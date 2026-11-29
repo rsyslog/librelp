@@ -1,7 +1,25 @@
 ----------------------------------------------------------------------
 Version 2.0.0 - unreleased
+librelp 2.0 requires current TLS libraries; code for old OpenSSL and
+GnuTLS versions has been removed.
 
 Requirements:
+- TLS: the OpenSSL driver requires OpenSSL 1.1.1 or newer, the GnuTLS
+  driver GnuTLS 3.6.5 or newer
+  BEHAVIOUR CHANGE: configure now refuses older versions. OpenSSL 1.0.2
+  and 1.1.0 have received no public upstream security fixes since 2019
+  (end of life 2019-12-31 and 2019-09-11). The code paths
+  for OpenSSL 1.0.2 and 1.1.0 (manual thread locking, legacy library
+  setup and certificate loading), for GnuTLS before 3.2.2 (MAC based
+  digest list) and for GnuTLS 2.11 and older (gcrypt thread setup) were
+  removed. On OpenSSL 1.1.1 and GnuTLS 3.6.5 or newer, protocol
+  versions, ciphers and certificate checks are unchanged. Platforms that
+  only ship older versions by default, such as CentOS/RHEL 7, SLES 12,
+  Ubuntu 18.04 (GnuTLS 3.5) and Solaris 11.4 (OpenSSL 1.0.2 unless the
+  optional 1.1 package is selected), need newer libraries or librelp
+  1.15. LibreSSL keeps working as before.
+- build: the duplicated "--enable-tls-openssl" check in configure.ac was
+  removed; the CentOS 7 CI job was dropped.
 
 Changes:
 

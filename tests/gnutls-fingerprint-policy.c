@@ -29,21 +29,12 @@ typedef struct {
 	size_t count;
 } pinList_t;
 
-#if GNUTLS_VERSION_NUMBER < 0x030202
-typedef gnutls_mac_algorithm_t testDigestId_t;
-#define TEST_DIGEST_UNKNOWN GNUTLS_MAC_UNKNOWN
-#define TEST_SHA1_ID GNUTLS_MAC_SHA1
-#define testDigestGetId gnutls_mac_get_id
-#define testDigestGetName gnutls_mac_get_name
-#define testDigestList gnutls_mac_list
-#else
 typedef gnutls_digest_algorithm_t testDigestId_t;
 #define TEST_DIGEST_UNKNOWN GNUTLS_DIG_UNKNOWN
 #define TEST_SHA1_ID GNUTLS_DIG_SHA1
 #define testDigestGetId gnutls_digest_get_id
 #define testDigestGetName gnutls_digest_get_name
 #define testDigestList gnutls_digest_list
-#endif
 
 #define TEST_DIGEST_BUFFER_SIZE 126
 
