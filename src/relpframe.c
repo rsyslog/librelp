@@ -269,7 +269,6 @@ relpFrameProcessOctetRcvd(relpFrame_t **const ppThis,
 	*ppThis = pThis;
 
 finalize_it:
-// TODO:more cleanup
 	if(iRet != RELP_RET_OK) {
 		if(frame_alloced) {
 			relpFrameDestruct(&pThis);
@@ -369,8 +368,8 @@ relpFrameBuildSendbuf(relpSendbuf_t **ppSendbuf, relpTxnr_t txnr, unsigned char 
 	if(lenData > 0)
 		pSendbuf->lenData += 1 + lenData;
 
-if((pSendbuf->pData = malloc(pSendbuf->lenData + (9 - lenTxnr) + 1)) == NULL)
-	// remove +1 above (for debugging only!)
+	/* +1 for the terminating NUL written after the trailer for debug output */
+	if((pSendbuf->pData = malloc(pSendbuf->lenData + (9 - lenTxnr) + 1)) == NULL)
 		ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
 
 	ptrMembuf = pSendbuf->pData + 9 - lenTxnr; /* set ptr to start of area we intend to write to */
@@ -388,7 +387,7 @@ if((pSendbuf->pData = malloc(pSendbuf->lenData + (9 - lenTxnr) + 1)) == NULL)
 	}
 
 	*ptrMembuf = '\n';
-*++ptrMembuf = '\0'; /* just for  the dbgprint below */
+	*++ptrMembuf = '\0'; /* for debug output only, not part of the frame */
 
 	*ppSendbuf = pSendbuf; /* save new buffer */
 
