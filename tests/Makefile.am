@@ -7,6 +7,10 @@ check_PROGRAMS+=plain_send_sigpipe
 plain_send_sigpipe_SOURCES=plain-send-sigpipe.c
 plain_send_sigpipe_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
 plain_send_sigpipe_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+check_PROGRAMS+=txnr_wrap
+txnr_wrap_SOURCES=txnr-wrap.c
+txnr_wrap_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+txnr_wrap_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 if OS_SOLARIS_WRAP
 else
 # Observe connection settings using the linker's wrap option.
@@ -145,6 +149,7 @@ TESTS+=session-limits.sh
 TESTS+=syslog-callback-failure.sh
 if BUILD_STATIC
 TESTS+=plain-send-sigpipe.sh
+TESTS+=txnr-wrap.sh
 endif
 if !ENABLE_TLS_GENERIC
 check_PROGRAMS+=tls-request-no-tls
@@ -226,6 +231,7 @@ EXTRA_DIST=$(TESTS) \
 	gnutls-fingerprint-policy.c \
 	gnutls-fingerprint-policy.sh \
 	permitted-peer-lifetime.c \
+	txnr-wrap.c \
 	tls-openssl-retry-state.sh \
 	tls-openssl-retry-state.c \
 	tls-request-no-tls.c \
