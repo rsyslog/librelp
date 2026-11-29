@@ -39,6 +39,12 @@ Changes:
   every reconnect of a client without a host.
 - cleanup: corrected debug message for an exceeded window, removed dead
   code and stale comments.
+- tcp: sockets are now close-on-exec
+  Listen, accepted and client sockets are marked FD_CLOEXEC right after
+  they are created, so programs the application starts (for example
+  rsyslog's omprog) no longer inherit them. A fork() in another thread
+  in the short window between creation and marking can still inherit a
+  socket.
 
 Contributed changes:
 - (filled in on release day)
