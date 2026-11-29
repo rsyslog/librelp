@@ -308,7 +308,12 @@ relpFrameRewriteTxnr(relpSendbuf_t *pSendbuf, relpTxnr_t txnr)
 	pSendbuf->lenTxnr = lenTxnr;
 	memcpy(ptrMembuf, bufTxnr, lenTxnr);
 
-	/* the rest of the frame remains unchanged */
+	/* The frame header has changed (possibly also its length), so a send
+	 * offset recorded for the previous header no longer refers to the same
+	 * octet. A frame with a new txnr is always transmitted from its start.
+	 * The rest of the frame remains unchanged.
+	 */
+	pSendbuf->bufPtr = 0;
 
 finalize_it:
 	LEAVE_RELPFUNC;
