@@ -1640,6 +1640,11 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 			// Create CTX Config Helper
 			SSL_CONF_CTX *cctx;
 			cctx = SSL_CONF_CTX_new();
+			if (cctx == NULL) {
+				callOnErr(pThis, (char*)"relpTcpSetSslConfCmd_ossl: cannot allocate "
+					"SSL_CONF_CTX", RELP_RET_OUT_OF_MEMORY);
+				ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+			}
 			if (pThis->sslState == osslServer) {
 				SSL_CONF_CTX_set_flags(cctx, SSL_CONF_FLAG_SERVER);
 			} else {
@@ -1711,6 +1716,10 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 				callOnErr(pThis, errmsg, RELP_RET_ERR_TLS);
 				relpTcpLastSSLErrorMsg(0, pThis, "relpTcpSetSslConfCmd_ossl");
 			}
+			/* The settings now live in the SSL object or context; the
+			 * helper is needed no longer. It was leaked before, once per
+			 * accepted connection (finder: enclave.ai). */
+			SSL_CONF_CTX_free(cctx);
 		}
 #else
 		snprintf(errmsg, sizeof(errmsg),
@@ -1721,6 +1730,9 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 #endif
 	}
 
+#if OPENSSL_VERSION_NUMBER >= 0x10002000L && !defined(LIBRESSL_VERSION_NUMBER)
+finalize_it:
+#endif
 	LEAVE_RELPFUNC;
 }
 
