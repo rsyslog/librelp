@@ -1,4 +1,13 @@
 ----------------------------------------------------------------------
+Version 2.0.0 - unreleased
+
+Requirements:
+
+Changes:
+
+Contributed changes:
+- (filled in on release day)
+----------------------------------------------------------------------
 Version 1.15.0 - 2026-11-29
 librelp is now completely licensed under the Apache License 2.0. Apart
 from the license change, this release contains the improvements made
