@@ -98,6 +98,7 @@ TLS_TESTS=  \
 	tls-certvalid-untrusted.sh \
 	tls-basic-certvalid-mixed.sh \
 	tls-client-auth-no-cert.sh \
+	tls-permitted-peer-no-authmode.sh \
 	tls-receiver-abort.sh \
 	tls-missing-param-sender.sh \
 	tls-missing-param-receiver.sh
