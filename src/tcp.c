@@ -815,6 +815,41 @@ isAnonAuth(relpTcp_t *const pThis)
 	return pThis->ownCertFile == NULL && pThis->authmode == eRelpAuthMode_None;
 }
 
+/* Resolve the host name for a peer address (reverse lookup plus the check
+ * that the PTR record does not contain a numeric address). This may block
+ * for as long as the system resolver needs, so the engine runs it in a
+ * resolver thread (see relp.c). It must therefore not touch any librelp
+ * object. On failure, the numeric address szIP is used as name.
+ * Returns RELP_RET_MALICIOUS_HNAME if the PTR record is numeric; pszName
+ * then holds a "[MALICIOUS:IP=...]" marker.
+ */
+relpRetVal
+relpTcpLookupHostName(const struct sockaddr *const pAddr, const socklen_t addrLen,
+	const char *const szIP, char *const pszName, const size_t lenName)
+{
+	struct addrinfo hints, *res;
+	int error;
+
+	error = getnameinfo(pAddr, addrLen, pszName, lenName, NULL, 0, NI_NAMEREQD);
+	if(error != 0) {
+		snprintf(pszName, lenName, "%s", szIP);
+		return RELP_RET_OK;
+	}
+	memset (&hints, 0, sizeof (struct addrinfo));
+	hints.ai_flags = AI_NUMERICHOST;
+	hints.ai_socktype = SOCK_STREAM;
+	/* we now do a lookup once again. This one should fail,
+	 * because we should not have obtained a non-numeric address. If
+	 * we got a numeric one, someone messed with DNS!
+	 */
+	if(getaddrinfo(pszName, NULL, &hints, &res) == 0) {
+		freeaddrinfo (res);
+		snprintf(pszName, lenName, "[MALICIOUS:IP=%s]", szIP);
+		return RELP_RET_MALICIOUS_HNAME;
+	}
+	return RELP_RET_OK;
+}
+
 /* Set pRemHost based on the address provided. This is to be called upon accept()ing
  * a connection request. It must be provided by the socket we received the
  * message on as well as a NI_MAXHOST size large character buffer for the FQDN.
@@ -822,17 +857,18 @@ isAnonAuth(relpTcp_t *const pThis)
  * for some explanation of the code found below. If we detect a malicious
  * hostname, we return RELP_RET_MALICIOUS_HNAME and let the caller decide
  * on how to deal with that.
+ * If bResolve is 0, no reverse lookup is done and the numeric address is
+ * used as host name; the engine then resolves it later without blocking.
  * rgerhards, 2008-03-31
  */
 static relpRetVal
-relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr)
+relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr, const int bResolve)
 {
 	relpEngine_t *pEngine;
 	int error;
 	unsigned char szIP[NI_MAXHOST] = "";
 	unsigned char szHname[NI_MAXHOST+64] = ""; /* 64 extra bytes for message text */
 	unsigned char szPort[NI_MAXSERV] = "";
-	struct addrinfo hints, *res;
 	size_t len;
 
 	ENTER_RELPFUNC;
@@ -849,26 +885,12 @@ relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr)
 		ABORT_FINALIZE(RELP_RET_INVALID_HNAME);
 	}
 
-	if(pEngine->bEnableDns) {
-		error = getnameinfo(pAddr, SALEN(pAddr), (char*)szHname, sizeof(szHname), NULL, 0, NI_NAMEREQD);
-		if(error == 0) {
-			memset (&hints, 0, sizeof (struct addrinfo));
-			hints.ai_flags = AI_NUMERICHOST;
-			hints.ai_socktype = SOCK_STREAM;
-			/* we now do a lookup once again. This one should fail,
-			 * because we should not have obtained a non-numeric address. If
-			 * we got a numeric one, someone messed with DNS!
-			 */
-			if(getaddrinfo((char*)szHname, NULL, &hints, &res) == 0) {
-				freeaddrinfo (res);
-				/* OK, we know we have evil, so let's indicate this to our caller */
-				snprintf((char*)szHname, sizeof(szHname), "[MALICIOUS:IP=%s]", szIP);
-				pEngine->dbgprint((char*)"Malicious PTR record, "
-					"IP = \"%s\" HOST = \"%s\"", szIP, szHname);
-				iRet = RELP_RET_MALICIOUS_HNAME;
-			}
-		} else {
-			strcpy((char*)szHname, (char*)szIP);
+	if(bResolve && pEngine->bEnableDns) {
+		iRet = relpTcpLookupHostName(pAddr, SALEN(pAddr), (char*)szIP,
+			(char*)szHname, sizeof(szHname));
+		if(iRet == RELP_RET_MALICIOUS_HNAME) {
+			pEngine->dbgprint((char*)"Malicious PTR record, "
+				"IP = \"%s\" HOST = \"%s\"", szIP, szHname);
 		}
 	} else {
 		strcpy((char*)szHname, (char*)szIP);
@@ -901,6 +923,23 @@ relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr)
 	}
 	memcpy(pThis->pRemHostPort, szPort, len);
 
+finalize_it:
+	LEAVE_RELPFUNC;
+}
+
+/* Replace the host name of an accepted connection with the result of a
+ * deferred reverse lookup.
+ */
+relpRetVal
+relpTcpSetRemHostName(relpTcp_t *const pThis, const char *const pszName)
+{
+	unsigned char *pNew;
+	ENTER_RELPFUNC;
+	RELPOBJ_assert(pThis, Tcp);
+	if((pNew = (unsigned char*) strdup(pszName)) == NULL)
+		ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+	free(pThis->pRemHostName);
+	pThis->pRemHostName = pNew;
 finalize_it:
 	LEAVE_RELPFUNC;
 }
@@ -2066,10 +2105,15 @@ doSleep(int iSeconds, const int iuSeconds)
 
 /* accept an incoming connection request, sock provides the socket on which we can
  * accept the new session.
+ * If pAddrOut is NULL, the host name is resolved and TLS is set up right away.
+ * Otherwise only the numeric address is stored, the peer address is returned
+ * in *pAddrOut / *pAddrLen for a later, non-blocking reverse lookup, and the
+ * caller must call relpTcpAcceptConnReqFinish() before the connection is used.
  * rgerhards, 2008-03-17
  */
-relpRetVal
-relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
+static relpRetVal
+relpTcpDoAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv,
+	struct sockaddr_storage *const pAddrOut, socklen_t *const pAddrLen)
 {
 	relpTcp_t *pThis = NULL;
 	int sockflags;
@@ -2099,7 +2143,7 @@ relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
 		EnableKeepAlive(pThis, pSrv, iNewSock);
 
 	/* TODO: obtain hostname, normalize (callback?), save it */
-	CHKRet(relpTcpSetRemHost(pThis, (struct sockaddr*) &addr));
+	CHKRet(relpTcpSetRemHost(pThis, (struct sockaddr*) &addr, pAddrOut == NULL));
 	pThis->pEngine->dbgprint((char*)"remote host is '%s', ip '%s'\n", pThis->pRemHostName, pThis->pRemHostIP);
 
 	/* set the new socket to non-blocking IO */
@@ -2118,7 +2162,12 @@ relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
 
 	pThis->sock = iNewSock;
 	iNewSock = -1; /* ownership transferred to pThis */
-	CHKRet(relpTcpAcceptConnReqInitTLS(pThis, pSrv));
+	if(pAddrOut == NULL) {
+		CHKRet(relpTcpAcceptConnReqInitTLS(pThis, pSrv));
+	} else {
+		memcpy(pAddrOut, &addr, sizeof(addr));
+		*pAddrLen = addrlen;
+	}
 
 	*ppThis = pThis;
 
@@ -2131,6 +2180,30 @@ finalize_it:
 	}
 
 	LEAVE_RELPFUNC;
+}
+
+relpRetVal
+relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
+{
+	return relpTcpDoAcceptConnReq(ppThis, sock, pSrv, NULL, NULL);
+}
+
+/* accept a connection, but defer the reverse lookup and the TLS setup, see
+ * relpTcpDoAcceptConnReq().
+ */
+relpRetVal
+relpTcpAcceptConnReqDeferred(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv,
+	struct sockaddr_storage *const pAddr, socklen_t *const pAddrLen)
+{
+	assert(pAddr != NULL && pAddrLen != NULL);
+	return relpTcpDoAcceptConnReq(ppThis, sock, pSrv, pAddr, pAddrLen);
+}
+
+/* complete a deferred accept: start TLS if it is enabled */
+relpRetVal
+relpTcpAcceptConnReqFinish(relpTcp_t *const pThis, relpSrv_t *const pSrv)
+{
+	return relpTcpAcceptConnReqInitTLS(pThis, pSrv);
 }
 
 #if defined(HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION) || defined(ENABLE_TLS_OPENSSL)

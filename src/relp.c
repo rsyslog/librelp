@@ -22,6 +22,9 @@
 #include <errno.h>
 #include <unistd.h>
 #include <assert.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <pthread.h>
 #include "relp.h"
 #include "relpsrv.h"
 #include "relpclt.h"
@@ -30,6 +33,7 @@
 #include "cmdif.h"
 #include "sendq.h"
 #include "dbllinklist.h"
+#include "tcp.h"
 
 
 /* ------------------------------ some internal functions ------------------------------ */
@@ -248,6 +252,398 @@ relpEngineDelSess(relpEngine_t *const pThis, relpEngSessLst_t *pSessLstEntry, re
 	LEAVE_RELPFUNC;
 }
 
+/* ---------------------- deferred reverse DNS lookups ----------------------
+ * A reverse lookup can block for many seconds (non-answering PTR server).
+ * It must therefore not run in the event loop, which serves all sessions.
+ * New server connections are accepted with the numeric address only and
+ * "parked": they are not polled and TLS is not started. A small pool of
+ * resolver threads does the lookup; when done, the worker queues the result
+ * and writes to a wake-up pipe that the event loop polls. The event loop
+ * then completes the accept and adds the session (relpEngineRdnsCollect).
+ * If too many lookups are pending, new connections use the numeric address
+ * as host name instead of waiting (as with DNS lookups disabled).
+ * The worker threads touch no librelp object other than their job. On
+ * shutdown, jobs a worker still holds are marked orphaned (the worker frees
+ * them) and the engine joins the workers, so no thread outlives the engine
+ * (the library may be unloaded afterwards). A worker blocked in the system
+ * resolver delays shutdown by at most the resolver timeout.
+ */
+#define RDNS_NUM_WORKERS 4
+#define RDNS_MAX_PENDING 1024
+/* A parked connection waits at most this long for its name; then it is
+ * activated with the numeric address, whether or not the lookup finished.
+ * This bounds how long slow PTR answers can hold session slots. */
+#define RDNS_PARK_TIMEOUT_SEC 2
+
+typedef struct rdnsJob_s {
+	struct rdnsJob_s *pNext;
+	relpSess_t *pSess;	/* owned by the engine thread, never touched by workers */
+	struct sockaddr_storage addr;
+	socklen_t addrLen;
+	char szIP[NI_MAXHOST];
+	char szName[NI_MAXHOST+64];
+	relpRetVal result;
+	int bOrphan;		/* engine gave up the job while a worker held it */
+	time_t deadline;	/* CLOCK_MONOTONIC seconds, see RDNS_PARK_TIMEOUT_SEC */
+} rdnsJob_t;
+
+struct relpRdns_s {
+	pthread_mutex_t mut;
+	pthread_cond_t cond;
+	rdnsJob_t *pTodoRoot, *pTodoLast;
+	rdnsJob_t *pDoneRoot, *pDoneLast;
+	rdnsJob_t *pBusy;	/* jobs a worker currently resolves */
+	int nPending;		/* jobs not yet collected by the engine */
+	int refcnt;		/* engine plus one per running worker */
+	int bShutdown;
+	int wakeFd[2];
+	int nThreads;
+	pthread_t tids[RDNS_NUM_WORKERS];
+};
+
+static void
+rdnsJobEnqueue(rdnsJob_t **ppRoot, rdnsJob_t **ppLast, rdnsJob_t *pJob)
+{
+	pJob->pNext = NULL;
+	if(*ppLast == NULL)
+		*ppRoot = pJob;
+	else
+		(*ppLast)->pNext = pJob;
+	*ppLast = pJob;
+}
+
+static void
+rdnsFree(struct relpRdns_s *pRdns)
+{
+	if(pRdns->wakeFd[0] != -1)
+		close(pRdns->wakeFd[0]);
+	if(pRdns->wakeFd[1] != -1)
+		close(pRdns->wakeFd[1]);
+	pthread_cond_destroy(&pRdns->cond);
+	pthread_mutex_destroy(&pRdns->mut);
+	free(pRdns);
+}
+
+static void *
+rdnsWorker(void *arg)
+{
+	struct relpRdns_s *const pRdns = (struct relpRdns_s*) arg;
+	rdnsJob_t *pJob;
+	rdnsJob_t **ppJob;
+	int bLast;
+
+	pthread_mutex_lock(&pRdns->mut);
+	while(1) {
+		while(!pRdns->bShutdown && pRdns->pTodoRoot == NULL)
+			pthread_cond_wait(&pRdns->cond, &pRdns->mut);
+		if(pRdns->bShutdown)
+			break;
+		pJob = pRdns->pTodoRoot;
+		pRdns->pTodoRoot = pJob->pNext;
+		if(pRdns->pTodoRoot == NULL)
+			pRdns->pTodoLast = NULL;
+		pJob->pNext = pRdns->pBusy;
+		pRdns->pBusy = pJob;
+		pthread_mutex_unlock(&pRdns->mut);
+
+		pJob->result = relpTcpLookupHostName((struct sockaddr*) &pJob->addr, pJob->addrLen,
+			pJob->szIP, pJob->szName, sizeof(pJob->szName));
+
+		pthread_mutex_lock(&pRdns->mut);
+		for(ppJob = &pRdns->pBusy ; *ppJob != pJob ; ppJob = &(*ppJob)->pNext)
+			;
+		*ppJob = pJob->pNext;
+		if(pJob->bOrphan) {
+			free(pJob);
+		} else {
+			rdnsJobEnqueue(&pRdns->pDoneRoot, &pRdns->pDoneLast, pJob);
+			/* the pipe is non-blocking; if it is full, a wake-up is pending anyway */
+			if(write(pRdns->wakeFd[1], "r", 1) < 0) {
+				/* nothing we can do, see above */
+			}
+		}
+	}
+	bLast = (--pRdns->refcnt == 0);
+	pthread_mutex_unlock(&pRdns->mut);
+	if(bLast)
+		rdnsFree(pRdns);
+	return NULL;
+}
+
+static int
+rdnsSetFdFlags(const int fd)
+{
+	int flags;
+	if((flags = fcntl(fd, F_GETFL)) == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
+		return -1;
+	if((flags = fcntl(fd, F_GETFD)) == -1 || fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == -1)
+		return -1;
+	return 0;
+}
+
+/* start the resolver on first use. On failure the caller falls back to
+ * the numeric address, so a peer can never make the event loop wait.
+ */
+static relpRetVal
+relpEngineRdnsStart(relpEngine_t *const pThis)
+{
+	struct relpRdns_s *pRdns = NULL;
+	int i;
+	ENTER_RELPFUNC;
+
+	if(pThis->pRdns != NULL) {
+#		if defined(HAVE_EPOLL_CREATE1) || defined(HAVE_EPOLL_CREATE)
+		if(pThis->rdnsEpd == NULL)
+			ABORT_FINALIZE(RELP_RET_ERR_EPOLL_CTL); /* results could not be collected */
+#		endif
+		FINALIZE;
+	}
+	CHKmalloc(pRdns = calloc(1, sizeof(*pRdns)));
+	pRdns->wakeFd[0] = pRdns->wakeFd[1] = -1;
+	pthread_mutex_init(&pRdns->mut, NULL);
+	pthread_cond_init(&pRdns->cond, NULL);
+	pRdns->refcnt = 1;
+	if(pipe(pRdns->wakeFd) != 0
+	   || rdnsSetFdFlags(pRdns->wakeFd[0]) != 0 || rdnsSetFdFlags(pRdns->wakeFd[1]) != 0) {
+		ABORT_FINALIZE(RELP_RET_IO_ERR);
+	}
+#	if !defined(HAVE_EPOLL_CREATE1) && !defined(HAVE_EPOLL_CREATE)
+	if(pRdns->wakeFd[0] >= FD_SETSIZE)
+		ABORT_FINALIZE(RELP_RET_IO_ERR);
+#	endif
+
+	pthread_mutex_lock(&pRdns->mut);
+	for(i = 0 ; i < RDNS_NUM_WORKERS ; ++i) {
+		if(pthread_create(&pRdns->tids[i], NULL, rdnsWorker, pRdns) != 0)
+			break;
+		++pRdns->refcnt;
+		++pRdns->nThreads;
+	}
+	pthread_mutex_unlock(&pRdns->mut);
+	if(i == 0)
+		ABORT_FINALIZE(RELP_RET_ERR_INTERNAL);
+
+#	if defined(HAVE_EPOLL_CREATE1) || defined(HAVE_EPOLL_CREATE)
+	if(pThis->efd != -1) {
+		if(addToEpollSet(pThis, epolld_rdns, NULL, pRdns->wakeFd[0], &pThis->rdnsEpd) != RELP_RET_OK) {
+			pThis->pRdns = pRdns; /* workers run: let the normal shutdown stop them */
+			pThis->rdnsEpd = NULL;
+			ABORT_FINALIZE(RELP_RET_ERR_EPOLL_CTL);
+		}
+	}
+#	endif
+	pThis->pRdns = pRdns;
+	pRdns = NULL;
+
+finalize_it:
+	if(pRdns != NULL && pThis->pRdns != pRdns) {
+		/* no worker was started (or the pipe failed) */
+		rdnsFree(pRdns);
+	}
+	LEAVE_RELPFUNC;
+}
+
+static int
+relpEngineRdnsPending(relpEngine_t *const pThis)
+{
+	int n = 0;
+	if(pThis->pRdns != NULL) {
+		pthread_mutex_lock(&pThis->pRdns->mut);
+		n = pThis->pRdns->nPending;
+		pthread_mutex_unlock(&pThis->pRdns->mut);
+	}
+	return n;
+}
+
+/* stop the resolver: destruct all parked sessions, orphan jobs that a
+ * worker currently holds and tell the workers to terminate. Workers that
+ * are blocked in the system resolver finish later on their own.
+ */
+static void
+relpEngineRdnsStop(relpEngine_t *const pThis)
+{
+	struct relpRdns_s *const pRdns = pThis->pRdns;
+	rdnsJob_t *pJob, *pNext;
+	int bLast;
+
+	if(pRdns == NULL)
+		return;
+#	if defined(HAVE_EPOLL_CREATE1) || defined(HAVE_EPOLL_CREATE)
+	if(pThis->rdnsEpd != NULL) {
+		delFromEpollSet(pThis, pThis->rdnsEpd);
+		pThis->rdnsEpd = NULL;
+	}
+#	endif
+	pthread_mutex_lock(&pRdns->mut);
+	pRdns->bShutdown = 1;
+	for(pJob = pRdns->pTodoRoot ; pJob != NULL ; pJob = pNext) {
+		pNext = pJob->pNext;
+		relpSessDestruct(&pJob->pSess);
+		free(pJob);
+	}
+	for(pJob = pRdns->pDoneRoot ; pJob != NULL ; pJob = pNext) {
+		pNext = pJob->pNext;
+		relpSessDestruct(&pJob->pSess);
+		free(pJob);
+	}
+	for(pJob = pRdns->pBusy ; pJob != NULL ; pJob = pJob->pNext) {
+		if(pJob->pSess != NULL)
+			relpSessDestruct(&pJob->pSess);
+		pJob->bOrphan = 1;
+	}
+	pRdns->pTodoRoot = pRdns->pTodoLast = NULL;
+	pRdns->pDoneRoot = pRdns->pDoneLast = NULL;
+	pRdns->nPending = 0;
+	pthread_cond_broadcast(&pRdns->cond);
+	pthread_mutex_unlock(&pRdns->mut);
+	for(int i = 0 ; i < pRdns->nThreads ; ++i)
+		pthread_join(pRdns->tids[i], NULL);
+	pthread_mutex_lock(&pRdns->mut);
+	bLast = (--pRdns->refcnt == 0);
+	pthread_mutex_unlock(&pRdns->mut);
+	if(bLast)
+		rdnsFree(pRdns);
+	pThis->pRdns = NULL;
+}
+
+/* complete parked accepts whose lookup has finished. Called by the event
+ * loop when the wake-up pipe is readable.
+ */
+static void
+relpEngineRdnsCollect(relpEngine_t *const pThis)
+{
+	struct relpRdns_s *const pRdns = pThis->pRdns;
+	rdnsJob_t *pJob, *pNext;
+	char drain[64];
+
+	if(pRdns == NULL)
+		return;
+	while(read(pRdns->wakeFd[0], drain, sizeof(drain)) > 0)
+		;
+	pthread_mutex_lock(&pRdns->mut);
+	pJob = pRdns->pDoneRoot;
+	pRdns->pDoneRoot = pRdns->pDoneLast = NULL;
+	for(pNext = pJob ; pNext != NULL ; pNext = pNext->pNext)
+		--pRdns->nPending;
+	pthread_mutex_unlock(&pRdns->mut);
+
+	for( ; pJob != NULL ; pJob = pNext) {
+		pNext = pJob->pNext;
+		if(pJob->result == RELP_RET_MALICIOUS_HNAME) {
+			/* same as the synchronous path: refuse the connection */
+			pThis->dbgprint((char*)"Malicious PTR record, IP = \"%s\" HOST = \"%s\"\n",
+				pJob->szIP, pJob->szName);
+			relpSessDestruct(&pJob->pSess);
+		} else if(relpSessAcceptFinish(pJob->pSess, pJob->szName) != RELP_RET_OK
+			  || relpEngineAddToSess(pThis, pJob->pSess) != RELP_RET_OK) {
+			relpSessDestruct(&pJob->pSess);
+		}
+		free(pJob);
+	}
+}
+
+/* activate parked connections whose lookup did not finish in time with the
+ * numeric address. A job still queued is dropped; a job a worker holds is
+ * orphaned (the worker frees it). Called from the event loop once per cycle.
+ */
+static void
+relpEngineRdnsExpire(relpEngine_t *const pThis)
+{
+	struct relpRdns_s *const pRdns = pThis->pRdns;
+	rdnsJob_t *pJob;
+	relpSess_t *expired[64];
+	int nExpired = 0;
+	struct timespec now;
+
+	if(pRdns == NULL || clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+		return;
+	do {
+		nExpired = 0;
+		pthread_mutex_lock(&pRdns->mut);
+		/* queued jobs are in FIFO order, so the oldest are first */
+		while(nExpired < 64 && (pJob = pRdns->pTodoRoot) != NULL && now.tv_sec >= pJob->deadline) {
+			pRdns->pTodoRoot = pJob->pNext;
+			if(pRdns->pTodoRoot == NULL)
+				pRdns->pTodoLast = NULL;
+			expired[nExpired++] = pJob->pSess;
+			--pRdns->nPending;
+			free(pJob);
+		}
+		for(pJob = pRdns->pBusy ; nExpired < 64 && pJob != NULL ; pJob = pJob->pNext) {
+			if(!pJob->bOrphan && now.tv_sec >= pJob->deadline) {
+				expired[nExpired++] = pJob->pSess;
+				pJob->pSess = NULL;
+				pJob->bOrphan = 1;
+				--pRdns->nPending;
+			}
+		}
+		pthread_mutex_unlock(&pRdns->mut);
+		for(int i = 0 ; i < nExpired ; ++i) {
+			relpSess_t *pSess = expired[i];
+			pThis->dbgprint((char*)"librelp: reverse lookup for %s timed out, using the "
+				"numeric address\n", (char*) pSess->pTcp->pRemHostIP);
+			if(relpSessAcceptFinish(pSess, NULL) != RELP_RET_OK
+			   || relpEngineAddToSess(pThis, pSess) != RELP_RET_OK)
+				relpSessDestruct(&pSess);
+		}
+	} while(nExpired == 64);
+}
+
+/* accept a new server connection. With DNS lookups enabled, the lookup is
+ * handed to the resolver threads; the connection is parked until it is done.
+ */
+static void
+relpEngineAcceptSess(relpEngine_t *const pThis, relpSrv_t *const pSrv, const int sock)
+{
+	relpSess_t *pNewSess = NULL;
+	rdnsJob_t *pJob = NULL;
+	struct sockaddr_storage addr;
+	socklen_t addrLen = sizeof(addr);
+	struct relpRdns_s *pRdns;
+	int bResolve;
+
+	if(!pThis->bEnableDns) {
+		if(relpSessAcceptAndConstruct(&pNewSess, pSrv, sock) == RELP_RET_OK) {
+			if(relpEngineAddToSess(pThis, pNewSess) != RELP_RET_OK)
+				relpSessDestruct(&pNewSess);
+		}
+		return;
+	}
+
+	if(relpSessAcceptAndConstructDeferred(&pNewSess, pSrv, sock, &addr, &addrLen) != RELP_RET_OK)
+		return;
+
+	bResolve = (relpEngineRdnsStart(pThis) == RELP_RET_OK
+		    && relpEngineRdnsPending(pThis) < RDNS_MAX_PENDING
+		    && (pJob = calloc(1, sizeof(*pJob))) != NULL);
+	if(!bResolve) {
+		/* resolver unavailable or overloaded: never wait, use the IP */
+		pThis->dbgprint((char*)"librelp: reverse lookup skipped for %s (resolver busy "
+			"or unavailable)\n", (char*) pNewSess->pTcp->pRemHostIP);
+		if(relpSessAcceptFinish(pNewSess, NULL) != RELP_RET_OK
+		   || relpEngineAddToSess(pThis, pNewSess) != RELP_RET_OK)
+			relpSessDestruct(&pNewSess);
+		return;
+	}
+
+	pJob->pSess = pNewSess;
+	memcpy(&pJob->addr, &addr, sizeof(addr));
+	pJob->addrLen = addrLen;
+	{
+		struct timespec now;
+		pJob->deadline = (clock_gettime(CLOCK_MONOTONIC, &now) == 0 ? now.tv_sec : 0)
+			+ RDNS_PARK_TIMEOUT_SEC;
+	}
+	snprintf(pJob->szIP, sizeof(pJob->szIP), "%s", (char*) pNewSess->pTcp->pRemHostIP);
+	pRdns = pThis->pRdns;
+	pthread_mutex_lock(&pRdns->mut);
+	rdnsJobEnqueue(&pRdns->pTodoRoot, &pRdns->pTodoLast, pJob);
+	++pRdns->nPending;
+	pthread_cond_signal(&pRdns->cond);
+	pthread_mutex_unlock(&pRdns->mut);
+}
+/* -------------------- end of deferred reverse DNS lookups -------------------- */
+
 /* ------------------------------ end of internal functions ------------------------------ */
 
 /** Construct a RELP engine instance
@@ -308,6 +704,9 @@ relpEngineDestruct(relpEngine_t **ppThis)
 	assert(ppThis != NULL);
 	pThis = *ppThis;
 	RELPOBJ_assert(pThis, Engine);
+
+	/* stop the resolver and drop sessions still waiting for it */
+	relpEngineRdnsStop(pThis);
 
 	/* now destruct all currently existing sessions */
 	for(pSessL = pThis->pSessLstRoot ; pSessL != NULL ; pSessL = pSessLNxt) {
@@ -808,24 +1207,19 @@ doSend(relpEngine_t *const pThis, relpEngSessLst_t *pSessEtry, int sock)
 static void
 handleConnectionRequest(relpEngine_t *const pThis, relpSrv_t *pSrv, int sock)
 {
-	relpRetVal localRet;
-	relpSess_t *pNewSess;
-
 	pThis->dbgprint((char*)"new connect on RELP socket #%d\n", sock);
 	pthread_mutex_lock(&pThis->mutSessLst);
-	const int atCapacity = (unsigned)pThis->lenSessLst >= pThis->maxSessions;
+	const unsigned nSess = (unsigned)pThis->lenSessLst;
 	pthread_mutex_unlock(&pThis->mutSessLst);
+	/* sessions parked for a reverse lookup count against the limit, too */
+	const int atCapacity = nSess + (unsigned)relpEngineRdnsPending(pThis) >= pThis->maxSessions;
 	if(atCapacity) {
 		const int rejectedSock = accept(sock, NULL, NULL);
 		if(rejectedSock >= 0)
 			close(rejectedSock);
 		return;
 	}
-	localRet = relpSessAcceptAndConstruct(&pNewSess, pSrv, sock);
-	if(localRet == RELP_RET_OK) {
-		if(relpEngineAddToSess(pThis, pNewSess) != RELP_RET_OK)
-			relpSessDestruct(&pNewSess);
-	}
+	relpEngineAcceptSess(pThis, pSrv, sock);
 }
 
 
@@ -890,6 +1284,9 @@ engineEventLoopInit(relpEngine_t LIBRELP_ATTR_UNUSED *pThis)
 				&(pSrvEtry->epevts[i])));
 		}
 	}
+	if(pThis->pRdns != NULL && pThis->rdnsEpd == NULL) {
+		CHKRet(addToEpollSet(pThis, epolld_rdns, NULL, pThis->pRdns->wakeFd[0], &pThis->rdnsEpd));
+	}
 finalize_it:
 	LEAVE_RELPFUNC;
 }
@@ -908,6 +1305,10 @@ engineEventLoopExit(relpEngine_t LIBRELP_ATTR_UNUSED *pThis)
 		}
 		free(pSrvEtry->epevts);
 		pSrvEtry->epevts = NULL;
+	}
+	if(pThis->rdnsEpd != NULL) {
+		delFromEpollSet(pThis, pThis->rdnsEpd);
+		pThis->rdnsEpd = NULL;
 	}
 	if(pThis->efd != -1) {
 		close(pThis->efd);
@@ -967,6 +1368,7 @@ engineEventLoopRun(relpEngine_t *const pThis)
 	pThis->bStop = 0;
 	while(!relpEngineShouldStop(pThis)) {
 		expireServerSessions(pThis);
+		relpEngineRdnsExpire(pThis);
 		/* very naive implementation, O(n) - can change this once things work...
 		 * But even the naive implementation is better than select, e.g. has no
 		 * limit on the number of sockets.
@@ -997,7 +1399,7 @@ engineEventLoopRun(relpEngine_t *const pThis)
 		if(relpEngineShouldStop(pThis)) break;
 		pThis->dbgprint((char*)"librelp: doing epoll_wait\n");
 		const int nEvents = epoll_wait(pThis->efd, events, sizeof(events)/sizeof(struct epoll_event),
-			pThis->lenSessLst ? 1000 : -1);
+			(pThis->lenSessLst || relpEngineRdnsPending(pThis)) ? 1000 : -1);
 		pThis->dbgprint((char*)"librelp: done epoll_wait, nEvents:%d\n", nEvents);
 		if(relpEngineShouldStop(pThis)) break;
 
@@ -1010,6 +1412,9 @@ engineEventLoopRun(relpEngine_t *const pThis)
 				break;
 			case epolld_sess:
 				handleSessIO(pThis, epd);
+				break;
+			case epolld_rdns:
+				relpEngineRdnsCollect(pThis);
 				break;
 			default:
 				relpEngineCallOnGenericErr(pThis, "librelp", RELP_RET_ERR_INTERNAL,
@@ -1044,6 +1449,7 @@ engineEventLoopRun(relpEngine_t *const pThis)
 	pThis->bStop = 0;
 	while(!relpEngineShouldStop(pThis)) {
 		expireServerSessions(pThis);
+		relpEngineRdnsExpire(pThis);
 	        int maxfds = 0;
 	        FD_ZERO(&readfds);
 	        FD_ZERO(&writefds);
@@ -1060,6 +1466,13 @@ engineEventLoopRun(relpEngine_t *const pThis)
 				FD_SET(sock, &readfds);
 				if(sock > maxfds) maxfds = sock;
 			}
+		}
+
+		/* wake-up pipe of the reverse DNS resolver (range checked at creation) */
+		if(pThis->pRdns != NULL) {
+			sock = pThis->pRdns->wakeFd[0];
+			FD_SET(sock, &readfds);
+			if(sock > maxfds) maxfds = sock;
 		}
 
 		/* Add all sessions for reception and sending (they all have just one socket) */
@@ -1103,7 +1516,7 @@ engineEventLoopRun(relpEngine_t *const pThis)
 		if(relpEngineShouldStop(pThis)) break;
 		struct timeval timeout = { 1, 0 };
 		nfds = select(maxfds+1, (fd_set *) &readfds, &writefds, NULL,
-			pThis->lenSessLst ? &timeout : NULL);
+			(pThis->lenSessLst || relpEngineRdnsPending(pThis)) ? &timeout : NULL);
 		pThis->dbgprint((char*)"relp select returns, nfds %d\n", nfds);
 		if(relpEngineShouldStop(pThis)) break;
 
@@ -1114,6 +1527,11 @@ engineEventLoopRun(relpEngine_t *const pThis)
 				pThis->dbgprint((char*)"relp select returned error %d\n", errno);
 			}
 			continue;
+		}
+
+		if(nfds && pThis->pRdns != NULL && FD_ISSET(pThis->pRdns->wakeFd[0], &readfds)) {
+			relpEngineRdnsCollect(pThis);
+			--nfds;
 		}
 
 		/* and then start again with the servers (new connection request) */

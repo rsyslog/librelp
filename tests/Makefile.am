@@ -16,6 +16,13 @@ client_source_reconnect_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LI
 client_source_reconnect_LDFLAGS=-Wl,--wrap=relpSessConnect -Wl,--wrap=relpSessTryReestablish -Wl,--wrap=getaddrinfo -Wl,--wrap=bind
 client_source_reconnect_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 SOURCE_BIND_TESTS=client-source-reconnect.sh
+# A slow reverse lookup must not block the event loop (wraps getnameinfo).
+check_PROGRAMS+=rdns_nonblocking
+rdns_nonblocking_SOURCES=rdns-nonblocking.c
+rdns_nonblocking_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+rdns_nonblocking_LDFLAGS=-Wl,--wrap=getnameinfo
+rdns_nonblocking_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+RDNS_TESTS=rdns-nonblocking.sh
 endif
 endif
 
@@ -140,7 +147,8 @@ TESTS=  selftest_receive_watchdog.sh \
 	send-noconnect.sh \
 	send-dummyserver-no-waitstate-errmsg.sh \
 	receive-emptyconnect.sh \
-	$(SOURCE_BIND_TESTS)
+	$(SOURCE_BIND_TESTS) \
+	$(RDNS_TESTS)
 TESTS+=session-limits.sh
 TESTS+=syslog-callback-failure.sh
 if BUILD_STATIC
@@ -222,6 +230,7 @@ EXTRA_DIST=$(TESTS) \
 	tls-ossl-fd-reuse.c \
 	tls-ossl-retry-state.c \
 	tcp-accept-fd-reuse.c \
+	rdns-nonblocking.c \
 	tls-gtls-lifecycle.c \
 	gnutls-fingerprint-policy.c \
 	gnutls-fingerprint-policy.sh \

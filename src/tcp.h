@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <sys/socket.h>
 #ifdef ENABLE_TLS
 #       include <gnutls/gnutls.h>
 #endif
@@ -152,6 +153,12 @@ relpRetVal relpTcpDestruct(relpTcp_t **ppThis);
 relpRetVal relpTcpAbortDestruct(relpTcp_t **ppThis);
 relpRetVal relpTcpLstnInit(relpTcp_t *pThis, unsigned char *port, unsigned char *bindAddr, int family);
 relpRetVal relpTcpAcceptConnReq(relpTcp_t **ppThis, int sock, relpSrv_t *pSrv);
+relpRetVal relpTcpAcceptConnReqDeferred(relpTcp_t **ppThis, int sock, relpSrv_t *pSrv,
+	struct sockaddr_storage *pAddr, socklen_t *pAddrLen);
+relpRetVal relpTcpAcceptConnReqFinish(relpTcp_t *pThis, relpSrv_t *pSrv);
+relpRetVal relpTcpSetRemHostName(relpTcp_t *pThis, const char *pszName);
+relpRetVal relpTcpLookupHostName(const struct sockaddr *pAddr, socklen_t addrLen,
+	const char *szIP, char *pszName, size_t lenName);
 relpRetVal relpTcpRcv(relpTcp_t *pThis, relpOctet_t *pRcvBuf, ssize_t *pLenBuf);
 relpRetVal relpTcpSend(relpTcp_t *pThis, relpOctet_t *pBuf, ssize_t *pLenBuf);
 relpRetVal relpTcpConnect(relpTcp_t *pThis, int family, unsigned char *port,

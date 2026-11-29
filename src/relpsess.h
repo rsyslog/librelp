@@ -120,6 +120,9 @@ relpSessTcpRequiresRtry(relpSess_t *pThis)
 relpRetVal relpSessConstruct(relpSess_t **ppThis, relpEngine_t *pEngine, int connType, void *pParent, void*pUsr);
 relpRetVal relpSessDestruct(relpSess_t **ppThis);
 relpRetVal relpSessAcceptAndConstruct(relpSess_t **ppThis, relpSrv_t *pSrv, int sock);
+relpRetVal relpSessAcceptAndConstructDeferred(relpSess_t **ppThis, relpSrv_t *pSrv, int sock,
+	struct sockaddr_storage *pAddr, socklen_t *pAddrLen);
+relpRetVal relpSessAcceptFinish(relpSess_t *pThis, const char *pszHostName);
 relpRetVal relpSessRcvData(relpSess_t *pThis);
 relpRetVal relpSessSendFrame(relpSess_t *pThis, relpFrame_t *pFrame);
 relpRetVal relpSessSendResponse(relpSess_t *pThis, relpTxnr_t txnr, unsigned char *pData, size_t lenData);
