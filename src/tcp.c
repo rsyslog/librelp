@@ -2214,20 +2214,13 @@ relpTcpChkOnePeerWildcard(tcpPermittedPeerWildcardComp_t *pRoot,
 			++pC;
 	}
 
-	/* we need to adjust for a border case, that is if the last component is
-	 * empty. That happens frequently if the domain root (e.g. "example.com.")
-	 * is properly given.
+	/* The peer name is used up. It matches if the pattern is used up, too,
+	 * or if the only thing left is one empty component, which is what a
+	 * pattern written with the trailing root dot ("example.com.") ends in.
 	 */
-	if(pWildcard != NULL && pWildcard->wildcardType == tcpPEER_WILDCARD_EMPTY_COMPONENT)
-		pWildcard = pWildcard->pNext;
-
-	if(pWildcard != NULL) {
-		/* we have more domain components than in the name to be
-		 * checked. So this is no match.
-		 */
-		goto done;
-	}
-	*pbFoundPositiveMatch = 1;
+	*pbFoundPositiveMatch = (pWildcard == NULL)
+		|| (pWildcard->wildcardType == tcpPEER_WILDCARD_EMPTY_COMPONENT
+		    && pWildcard->pNext == NULL);
 done:	return;
 }
 
@@ -2242,22 +2235,18 @@ relpTcpChkOnePeerName(relpTcp_t *const pThis, char *peername, int *pbFoundPositi
 {
 	int i;
 
-	for(i = 0 ; i < pThis->permittedPeers.nmemb ; ++i) {
+	/* stop at the first permitted peer entry that matches */
+	for(i = 0 ; i < pThis->permittedPeers.nmemb && !*pbFoundPositiveMatch ; ++i) {
 		pThis->pEngine->dbgprint((char*)"relpTcpChkOnePeerName: compare peername "
 			"'%s' with permitted name '%s'\n",
 			peername, pThis->permittedPeers.peer[i].name);
 
 		if(pThis->permittedPeers.peer[i].wildcardRoot == NULL) {
 			/* simple string, only, no wildcards */
-			if(!strcmp(peername, pThis->permittedPeers.peer[i].name)) {
-				*pbFoundPositiveMatch = 1;
-				break;
-			}
+			*pbFoundPositiveMatch = !strcmp(peername, pThis->permittedPeers.peer[i].name);
 		} else {
 			relpTcpChkOnePeerWildcard(pThis->permittedPeers.peer[i].wildcardRoot,
 			        peername, pbFoundPositiveMatch, pThis->pEngine);
-			if (*pbFoundPositiveMatch)
-				break;
 		}
 	}
 }

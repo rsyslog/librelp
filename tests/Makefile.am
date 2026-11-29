@@ -91,6 +91,7 @@ TLS_TESTS=  \
 	tls-gtls-certvalid-no-trust-anchor.sh \
 	tls-basic-fingerprint.sh \
 	tls-basic-wildcard.sh \
+	tls-wildcard-multi-peer.sh \
 	tls-basic-tlscommand.sh \
 	tls-basic-tlscommand-ciphers.sh \
 	tls-basic-certchain.sh \

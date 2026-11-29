@@ -720,11 +720,6 @@ relpSessTryReestablish(relpSess_t *const pThis, int connectTimeoutSeconds)
 								   - pUnackedEtry->pSendbuf->lenTxnr);
 		CHKRet(relpFrameRewriteTxnr(pUnackedEtry->pSendbuf, pThis->txnr));
 		pThis->txnr = relpEngineNextTXNR(pThis->txnr);
-		/* The old connection may have broken in the middle of this
-		 * frame. The new connection must carry the complete frame, so
-		 * transmission restarts at its first byte.
-		 */
-		pUnackedEtry->pSendbuf->bufPtr = 0;
 		CHKRet(relpSendbufSendAll(pUnackedEtry->pSendbuf, pThis, 0));
 		pUnackedEtry = pUnackedEtry->pNext;
 	}

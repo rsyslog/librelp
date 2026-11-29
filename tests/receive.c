@@ -303,7 +303,9 @@ int main(int argc, char *argv[]) {
 	char *myCertFile = NULL;
 	char *myPrivKeyFile = NULL;
 	char *tlsConfigCmd = NULL;
-	char *permittedPeer = NULL;
+	char *permittedPeers[8]; /* -P may be given several times */
+	int nPermittedPeers = 0;
+	int iPeer;
 	char *authMode = NULL;
 	int maxDataSize = 0;
 	int oversizeMode = 0;
@@ -417,7 +419,11 @@ int main(int argc, char *argv[]) {
 			}
 			break;
 		case 'P':
-			permittedPeer = optarg;
+			if(nPermittedPeers == (int) (sizeof(permittedPeers) / sizeof(permittedPeers[0]))) {
+				fprintf(stderr, "receive: too many -P options\n");
+				exit(1);
+			}
+			permittedPeers[nPermittedPeers++] = optarg;
 			break;
 		case 'p':
 			port = (unsigned char*)optarg;
@@ -466,7 +472,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	if(authMode != NULL) {
-		if(	(strcasecmp(authMode, "certvalid") != 0 && permittedPeer == NULL) ||
+		if(	(strcasecmp(authMode, "certvalid") != 0 && nPermittedPeers == 0) ||
 			myCertFile == NULL || myPrivKeyFile == NULL) {
 			fprintf(stderr, "receive: mode '%s' parameter missing; certificates and "
 				"permittedPeer required\n", authMode);
@@ -556,8 +562,8 @@ int main(int argc, char *argv[]) {
 		if(authMode != NULL) {
 			TRY(relpSrvSetAuthMode(pRelpSrv, authMode));
 			TRY(relpSrvSetCACert(pRelpSrv, caCertFile));
-			if (permittedPeer != NULL) {
-				TRY(relpSrvAddPermittedPeer(pRelpSrv, permittedPeer));
+			for(iPeer = 0 ; iPeer < nPermittedPeers ; ++iPeer) {
+				TRY(relpSrvAddPermittedPeer(pRelpSrv, permittedPeers[iPeer]));
 			}
 		}
 		if(myCertFile != NULL) {
