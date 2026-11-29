@@ -94,7 +94,8 @@ relpCltDestruct(relpClt_t **ppThis)
  * remote servers parameters must already have been set.
  * rgerhards, 2008-03-19
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltConnect(relpClt_t *const pThis, int protFamily, unsigned char *port, unsigned char *host)
 {
 	ENTER_RELPFUNC;
@@ -137,7 +138,8 @@ finalize_it:
  * session already exists and retains the original destination.
  * rgerhards, 2008-03-23
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltReconnect(relpClt_t *const pThis)
 {
 	ENTER_RELPFUNC;
@@ -156,7 +158,8 @@ finalize_it:
 /** Set the relp window size for this client. Value 0 means
  * that the default value is to be used.
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetWindowSize(relpClt_t *const pThis, int sizeWindow)
 {
 	ENTER_RELPFUNC;
@@ -170,7 +173,8 @@ finalize_it:
 }
 
 /** Set the timeout value for this client.  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetTimeout(relpClt_t *const pThis, unsigned timeout)
 {
 	ENTER_RELPFUNC;
@@ -180,7 +184,8 @@ relpCltSetTimeout(relpClt_t *const pThis, unsigned timeout)
 }
 
 /** Set the client socket connection timeout in seconds. Zero leaves it unchanged. */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetConnTimeout(relpClt_t *const pThis, const int seconds)
 {
 	RELPOBJ_assert(pThis, Clt);
@@ -191,14 +196,16 @@ relpCltSetConnTimeout(relpClt_t *const pThis, const int seconds)
 	return seconds < 0 ? RELP_RET_ERR_INVAL : RELP_RET_OK;
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetClientIP(relpClt_t *const pThis, unsigned char *ipAddr)
 {
 	RELPOBJ_assert(pThis, Clt);
 	return relpSourceBindResolve(&pThis->sourceBind, (const char *)ipAddr);
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltAddPermittedPeer(relpClt_t *const pThis, char *peer)
 {
 	char **newName;
@@ -221,7 +228,8 @@ finalize_it:
 	LEAVE_RELPFUNC;
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetUsrPtr(relpClt_t *const pThis, void *pUsr)
 {
 	ENTER_RELPFUNC;
@@ -231,7 +239,8 @@ relpCltSetUsrPtr(relpClt_t *const pThis, void *pUsr)
 }
 
 /* Note: mode==NULL is valid and means "no change" */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetAuthMode(relpClt_t *const pThis, char *mode)
 {
 	ENTER_RELPFUNC;
@@ -255,7 +264,8 @@ finalize_it:
 /* set the GnuTLS priority string. Providing NULL does re-set
  * any previously set string. -- rgerhards, 2013-06-12
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetGnuTLSPriString(relpClt_t *const pThis, char *pristr)
 {
 	ENTER_RELPFUNC;
@@ -270,7 +280,8 @@ relpCltSetGnuTLSPriString(relpClt_t *const pThis, char *pristr)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetCACert(relpClt_t *const pThis, char *file)
 {
 	ENTER_RELPFUNC;
@@ -285,7 +296,8 @@ relpCltSetCACert(relpClt_t *const pThis, char *file)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetOwnCert(relpClt_t *const pThis, char *file)
 {
 	ENTER_RELPFUNC;
@@ -300,7 +312,8 @@ relpCltSetOwnCert(relpClt_t *const pThis, char *file)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetPrivKey(relpClt_t *const pThis, char *file)
 {
 	ENTER_RELPFUNC;
@@ -315,7 +328,8 @@ relpCltSetPrivKey(relpClt_t *const pThis, char *file)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSetTlsConfigCmd(relpClt_t *const pThis, char *cfgcmd)
 {
 	ENTER_RELPFUNC;
@@ -332,7 +346,8 @@ finalize_it:
 
 }
 /* Enable TLS mode. */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltEnableTLS(relpClt_t *const pThis)
 {
 	ENTER_RELPFUNC;
@@ -341,7 +356,8 @@ relpCltEnableTLS(relpClt_t *const pThis)
 	LEAVE_RELPFUNC;
 }
 
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltEnableTLSZip(relpClt_t *const pThis)
 {
 	ENTER_RELPFUNC;
@@ -355,13 +371,15 @@ relpCltEnableTLSZip(relpClt_t *const pThis)
  * The function is intentionally void as it must operate in a way that
  * does not interfere with normal operations.
  */
-PART_OF_API void
+PART_OF_API
+void
 relpCltHintBurstBegin(relpClt_t *const pThis)
 {
 	relpTcpHintBurstBegin(pThis->pSess->pTcp);
 }
 /* this is the counterpart to relpCltHintBurstBegin -- see there for doc */
-PART_OF_API void
+PART_OF_API
+void
 relpCltHintBurstEnd(relpClt_t *const pThis)
 {
 	relpTcpHintBurstEnd(pThis->pSess->pTcp);
@@ -372,7 +390,8 @@ relpCltHintBurstEnd(relpClt_t *const pThis)
  * must free it if it is no longer needed.
  * rgerhards, 2008-03-20
  */
-PART_OF_API relpRetVal
+PART_OF_API
+relpRetVal
 relpCltSendSyslog(relpClt_t *const pThis, unsigned char *const pMsg, const size_t lenMsg)
 {
 
