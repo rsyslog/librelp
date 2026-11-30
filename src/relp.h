@@ -212,7 +212,7 @@ struct relpEngine_s {
 
 /* some macro-implemented functionality of the RELP engine */
 #define relpEngineNextTXNR(txnr) \
-	((txnr > 999999999) ? 1 : txnr + 1)
+	((txnr >= 999999999) ? 1 : txnr + 1)
 
 static inline int relpEngineShouldStop(relpEngine_t *pThis) {
 	return     pThis->bStop
