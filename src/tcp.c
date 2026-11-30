@@ -43,10 +43,6 @@
 #	ifdef HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION
 #		include "gnutls_fingerprint.h"
 #	endif
-#	if GNUTLS_VERSION_NUMBER <= 0x020b00
-#		include <gcrypt.h>
-		GCRY_THREAD_OPTION_PTHREAD_IMPL;
-#	endif
 	static int called_gnutls_global_init = 0;
 #endif
 #ifdef ENABLE_TLS_OPENSSL
@@ -55,9 +51,6 @@
 #	include <openssl/err.h>
 #	if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
 #		include <openssl/bioerr.h>
-#	endif
-#	if OPENSSL_VERSION_NUMBER < 0x10100000L
-#		include <openssl/engine.h>
 #	endif
 #endif /* #ifdef ENABLE_TLS_OPENSSL */
 
@@ -206,7 +199,7 @@ relpTcpBioTrace(BIO *const bio, const int oper, const long result)
 	}
 }
 
-#if OPENSSL_VERSION_NUMBER >= 0x10101000L && !defined(LIBRESSL_VERSION_NUMBER)
+#if !defined(LIBRESSL_VERSION_NUMBER)
 static long
 relpTcpBioTraceCb(BIO *bio, int oper, LIBRELP_ATTR_UNUSED const char *argp,
 	LIBRELP_ATTR_UNUSED size_t len, LIBRELP_ATTR_UNUSED int argi,
@@ -394,11 +387,7 @@ relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 					ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
 				sanLen = ASN1_STRING_length(asDnsName);
 
-#				if OPENSSL_VERSION_NUMBER >= 0x10100000L
 				sanData = ASN1_STRING_get0_data(asDnsName);
-#				else
-				sanData = ASN1_STRING_data(asDnsName);
-#				endif
 				if(sanLen <= 0 || (size_t)sanLen >= sizeof(sanName) || sanData == NULL
 				   || memchr(sanData, '\0', sanLen) != NULL)
 					ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
@@ -1171,8 +1160,7 @@ relpTcpTLSSetPrio_ossl(relpTcp_t *const pThis)
 	/* Compute priority string (in simple cases where the user does not care...) */
 	if(pThis->pristring == NULL) {
 		if (pThis->authmode == eRelpAuthMode_None) {
-			#if OPENSSL_VERSION_NUMBER >= 0x10100000L \
-				&& !defined(LIBRESSL_VERSION_NUMBER)
+			#if !defined(LIBRESSL_VERSION_NUMBER)
 			 /* NOTE: do never use: +eNULL, it DISABLES encryption! */
 			strncpy(pristringBuf, "ALL:+COMPLEMENTOFDEFAULT:+ADH:+ECDH:+aNULL@SECLEVEL=0",
 				sizeof(pristringBuf));
@@ -1274,64 +1262,13 @@ relpTcpAcceptConnReqInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis, LIB
 #ifdef ENABLE_TLS_OPENSSL
 RELP_DIAG_ALLOW_INT_TO_PTR_BEGIN
 
-#if OPENSSL_VERSION_NUMBER < 0x10100000L
-/* OpenSSL releases before 1.1.0 are not thread-safe on their own: the
- * application must provide a lock table and a thread id function. The
- * table is created once and kept for the lifetime of the process, as
- * other users of the library may still rely on the callbacks.
- */
-static pthread_mutex_t *relpOsslLegacyLocks = NULL;
-
-static void
-relpOsslLegacyLock(const int mode, const int idx, LIBRELP_ATTR_UNUSED const char *file,
-	LIBRELP_ATTR_UNUSED const int line)
-{
-	if(mode & CRYPTO_LOCK) {
-		pthread_mutex_lock(&relpOsslLegacyLocks[idx]);
-	} else {
-		pthread_mutex_unlock(&relpOsslLegacyLocks[idx]);
-	}
-}
-
-static unsigned long
-relpOsslLegacyThreadId(void)
-{
-	return (unsigned long) pthread_self();
-}
-
-static int
-relpOsslLegacyLocking(void)
-{
-	if(relpOsslLegacyLocks != NULL)
-		return 1;
-	const int nLocks = CRYPTO_num_locks();
-	pthread_mutex_t *const locks = calloc((size_t) nLocks, sizeof(*locks));
-	if(locks == NULL)
-		return 0;
-	for(int k = 0 ; k < nLocks ; ++k) {
-		pthread_mutex_init(&locks[k], NULL);
-	}
-	relpOsslLegacyLocks = locks;
-	CRYPTO_set_id_callback(relpOsslLegacyThreadId);
-	CRYPTO_set_locking_callback(relpOsslLegacyLock);
-	return 1;
-}
-#endif
-
 /* One-time OpenSSL library setup including readable error strings.
  * Returns 1 on success, 0 on failure.
  */
 static int
 relpOsslLibraryInit(void)
 {
-#if OPENSSL_VERSION_NUMBER >= 0x10100000L
 	return OPENSSL_init_ssl(OPENSSL_INIT_LOAD_SSL_STRINGS | OPENSSL_INIT_LOAD_CRYPTO_STRINGS, NULL) == 1;
-#else
-	if(!relpOsslLegacyLocking() || !SSL_library_init())
-		return 0;
-	SSL_load_error_strings();
-	return 1;
-#endif
 }
 
 /* global init OpenSSL */
@@ -1362,15 +1299,8 @@ relpTcpInitTLS(relpTcp_t *const pThis)
 	SSL_CTX_set_options(pThis->ctx, SSL_OP_NO_SSLv3);		/* Disable insecure SSLv3 Protocol */
 	SSL_CTX_sess_set_cache_size(pThis->ctx,1024);			/* TODO: make configurable? */
 
-	#if OPENSSL_VERSION_NUMBER >= 0x10002000L
 	/* Enable Support for automatic EC temporary key parameter selection. */
 	SSL_CTX_set_ecdh_auto(pThis->ctx, 1);
-	#else
-	pThis->pEngine->dbgprint((char*)"relpTcpInitTLS: openssl to old, cannot use SSL_CTX_set_ecdh_auto."
-		"Using SSL_CTX_set_tmp_ecdh with NID_X9_62_prime256v1/() instead.\n");
-	SSL_CTX_set_tmp_ecdh(pThis->ctx, EC_KEY_new_by_curve_name(NID_X9_62_prime256v1));
-
-	#endif
 
 	SSL_CTX_set_timeout(pThis->ctx, 30);	/* Default Session Timeout, TODO: Make configureable */
 	SSL_CTX_set_mode(pThis->ctx, SSL_MODE_AUTO_RETRY);
@@ -1486,11 +1416,7 @@ relpTcpSslInitCerts(relpTcp_t *const pThis, char *ownCertFile, char *privKeyFile
 	ENTER_RELPFUNC;
 
 	if(	ownCertFile!= NULL ) {
-	#if OPENSSL_VERSION_NUMBER >= 0x10100000L
 		if (SSL_use_certificate_chain_file(pThis->ssl, ownCertFile) != 1) {
-	#else
-		if (SSL_use_certificate_file(pThis->ssl, ownCertFile, SSL_FILETYPE_PEM) != 1) {
-	#endif
 			callOnErr(pThis, (char*)"relpTcpSslInitCerts: error, Certificate file could not be "
 				"accessed. Is the file at the right path? And do we have the "
 				"permissions?", RELP_RET_ERR_TLS_SETUP);
@@ -1627,7 +1553,7 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 	} else {
 		pThis->pEngine->dbgprint((char*)"relpTcpSetSslConfCmd_ossl: set to '%s'\n", tlsConfigCmd);
 		char errmsg[1424];
-#if OPENSSL_VERSION_NUMBER >= 0x10002000L && !defined(LIBRESSL_VERSION_NUMBER)
+#if !defined(LIBRESSL_VERSION_NUMBER)
 		char *pCurrentPos;
 		char *pNextPos;
 		char *pszCmd;
@@ -2588,10 +2514,6 @@ relpTcpLstnInitTLS_gtls(relpTcp_t *const pThis)
 	ENTER_RELPFUNC;
 	RELPOBJ_assert(pThis, Tcp);
 
-	#if GNUTLS_VERSION_NUMBER <= 0x020b00
-	/* gcry_control must be called first, so that the thread system is correctly set up */
-	gcry_control (GCRYCTL_SET_THREAD_CBS, &gcry_threads_pthread);
-	#endif
 	gnutls_global_init();
 	/* uncomment for (very intense) debug help
 	 * gnutls_global_set_log_function(logFunction);
@@ -3334,10 +3256,6 @@ relpTcpConnectTLSInit_gtls(relpTcp_t *const pThis)
 	CHKRet(relpTcpClearNonBlocking(pThis));
 
 	if(!called_gnutls_global_init) {
-		#if GNUTLS_VERSION_NUMBER <= 0x020b00
-		/* gcry_control must be called first, so that the thread system is correctly set up */
-		gcry_control (GCRYCTL_SET_THREAD_CBS, &gcry_threads_pthread);
-		#endif
 		gnutls_global_init();
 		/* uncomment for (very intense) debug help
 		 * gnutls_global_set_log_function(logFunction);

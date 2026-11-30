@@ -166,7 +166,7 @@ AC_ARG_ENABLE(tls-openssl,
 )
 
 if test "$enable_tls_openssl" = "yes"; then
-	PKG_CHECK_MODULES(OPENSSL, openssl)
+	PKG_CHECK_MODULES(OPENSSL, openssl >= 1.1.1)
 	AC_DEFINE([ENABLE_TLS_OPENSSL], [1], [Indicator that openssl is present])
 	enable_tls_generic="yes"
 	save_CFLAGS="$CFLAGS"
@@ -177,7 +177,7 @@ fi
 AM_CONDITIONAL([ENABLE_TLS_OPENSSL], [test "$enable_tls_openssl" = "yes"])
 
 if test "$enable_tls" = "yes"; then
-	PKG_CHECK_MODULES(GNUTLS, gnutls >= 2.0.0)
+	PKG_CHECK_MODULES(GNUTLS, gnutls >= 3.6.5)
         AC_DEFINE(ENABLE_TLS, 1, [Defined if TLS support is enabled])
 	enable_tls_generic="yes"
 	# Check if we have support for proper cert validation
@@ -210,27 +210,6 @@ AM_CONDITIONAL([ENABLE_TLS_GENERIC], [test "$enable_tls_generic" = "yes"])
 if test "$enable_tls_generic" = "yes"; then
         AC_DEFINE(WITH_TLS, 1, [Defined if TLS support is enabled])
 fi
-
-# enable Openssl TLS  
-AC_ARG_ENABLE(tls-openssl,
-        [AS_HELP_STRING([--enable-tls-openssl],[Enable OpenSSL TLS support @<:@default=yes@:>@])],
-        [case "${enableval}" in
-         yes) enable_tls_openssl="yes" ;;
-          no) enable_tls_openssl="no" ;;
-           *) AC_MSG_ERROR(bad value ${enableval} for --enable-tls-openssl) ;;
-         esac],
-        [enable_tls_openssl="no"]
-)
-
-if test "$enable_tls_openssl" = "yes"; then
-	PKG_CHECK_MODULES(OPENSSL, openssl)
-	AC_DEFINE([ENABLE_TLS_OPENSSL], [1], [Indicator that openssl is present])
-	save_CFLAGS="$CFLAGS"
-	CFLAGS="$CFLAGS $OPENSSL_CFLAGS"
-	save_LIBS="$LIBS"
-	LIBS="$LIBS $OPENSSL_LIBS"
-fi
-AM_CONDITIONAL(ENABLE_TLS_OPENSSL, test x$enable_tls_openssl = xyes)
 
 # debug mode settings
 AC_ARG_ENABLE(debug,
