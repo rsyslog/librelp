@@ -312,7 +312,7 @@ finalize_it:
 relpRetVal
 relpSessSendResponse(relpSess_t *const pThis, relpTxnr_t txnr, unsigned char *pData, size_t lenData)
 {
-	relpSendbuf_t *pSendbuf;
+	relpSendbuf_t *pSendbuf = NULL;
 
 	ENTER_RELPFUNC;
 	RELPOBJ_assert(pThis, Sess);
@@ -447,9 +447,8 @@ relpSessAddUnacked(relpSess_t *const pThis, relpSendbuf_t *pSendbuf)
 		 * the window is exhausted during init, so we do not check it.
 		 */
 		relpSessSetSessState(pThis, eRelpSessState_WINDOW_FULL);
-		if(pThis->lenUnackedLst >= pThis->sizeWindow)
-			pThis->pEngine->dbgprint((char*)"Warning: exceeding window size, max %d, curr %d\n",
-						 pThis->lenUnackedLst, pThis->sizeWindow);
+		pThis->pEngine->dbgprint((char*)"Warning: exceeding window size, max %d, curr %d\n",
+					 pThis->sizeWindow, pThis->lenUnackedLst);
 	}
 	pThis->pEngine->dbgprint((char*)"ADD sess %p unacked %d, sessState %d\n",
 		(void*)pThis, pThis->lenUnackedLst, pThis->sessState);
@@ -843,7 +842,7 @@ relpRetVal
 relpSessConnect(relpSess_t *const pThis, int protFamily, unsigned char *port, unsigned char *host,
 		int connectTimeoutSeconds)
 {
-	relpOffers_t *pOffers;
+	relpOffers_t *pOffers = NULL;
 	unsigned char *pszOffers = NULL;
 	size_t lenOffers;
 	ENTER_RELPFUNC;
@@ -852,7 +851,10 @@ relpSessConnect(relpSess_t *const pThis, int protFamily, unsigned char *port, un
 	CHKRet(relpSessFixCmdStates(pThis));
 	if(pThis->srvAddr == NULL) { /* initial connect, need to save params */
 		pThis->protFamily = protFamily;
-		if((pThis->srvPort = (unsigned char*) strdup((char*)port)) == NULL)
+		/* without a host, srvAddr stays NULL and we get here again on
+		 * reconnect, with port pointing to srvPort */
+		if(pThis->srvPort == NULL
+		   && (pThis->srvPort = (unsigned char*) strdup((char*)port)) == NULL)
 			ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
 		if (host != NULL) { // host can be the same pointer as pThis->srvAddr, so check for NULL!
 			if((pThis->srvAddr = (unsigned char*) strdup((char*)host)) == NULL)
@@ -906,6 +908,8 @@ relpSessConnect(relpSess_t *const pThis, int protFamily, unsigned char *port, un
 
 finalize_it:
 	free(pszOffers);
+	if(pOffers != NULL)
+		relpOffersDestruct(&pOffers);
 	if(iRet != RELP_RET_OK) {
 		callOnErr(pThis, (char*) "error opening connection to remote peer", iRet);
 		if((pThis->pUnackedLstLast != NULL) &&
@@ -1182,7 +1186,7 @@ finalize_it:
 relpRetVal
 relpSessConstructOffers(relpSess_t *const pThis, relpOffers_t **ppOffers)
 {
-	relpOffers_t *pOffers;
+	relpOffers_t *pOffers = NULL;
 	relpOffer_t *pOffer;
 
 	ENTER_RELPFUNC;
