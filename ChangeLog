@@ -22,6 +22,9 @@ Requirements:
   removed; the CentOS 7 CI job was dropped.
 
 Changes:
+- build: no unused-function warnings in builds without TLS support
+  The TLS stub functions are now only compiled when at least one TLS
+  library is enabled.
 
 Contributed changes:
 - (filled in on release day)

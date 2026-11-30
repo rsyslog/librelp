@@ -81,9 +81,13 @@
 
 static relpRetVal LIBRELP_ATTR_NONNULL() relpTcpAcceptConnReqInitTLS(NOTLS_UNUSED relpTcp_t *const pThis,
 	NOTLS_UNUSED relpSrv_t *const pSrv);
+#if defined(WITH_TLS)
 static relpRetVal relpTcpPermittedPeerWildcardCompile(tcpPermittedPeerEntry_t *pEtry);
+#endif
 static relpRetVal LIBRELP_ATTR_NONNULL() relpTcpLstnInitTLS(relpTcp_t *const pThis);
+#if defined(WITH_TLS)
 static relpRetVal LIBRELP_ATTR_NONNULL() relpTcpTLSSetPrio(relpTcp_t *const pThis);
+#endif
 
 /* helper to call onErr if set */
 static void
@@ -1142,7 +1146,7 @@ finalize_it:
 	}
 	LEAVE_RELPFUNC;
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpTLSSetPrio_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -1187,7 +1191,7 @@ finalize_it:
 	pThis->pEngine->dbgprint((char*)"relpTcpTLSSetPrio_ossl: Setting ciphers '%s' iRet=%d\n", pristring, iRet);
 	LEAVE_RELPFUNC;
 }
-#else
+#elif defined(WITH_TLS)
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpTLSSetPrio_ossl(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -1251,7 +1255,7 @@ finalize_it:
 }
 RELP_DIAG_ALLOW_INT_TO_PTR_END
 
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpAcceptConnReqInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis, LIBRELP_ATTR_UNUSED relpSrv_t *const pSrv)
 {
@@ -1864,7 +1868,7 @@ RELP_DIAG_ALLOW_INT_TO_PTR_END
 
 
 
-#else /* #ifdef ENABLE_TLS_OPENSSL*/
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS_OPENSSL*/
 /* here follow stub functions to use when openssl is not enabled */
 
 static int
@@ -2566,7 +2570,7 @@ relpTcpLstnInitTLS_gtls(relpTcp_t *const pThis)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpLstnInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -2575,6 +2579,7 @@ relpTcpLstnInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 #endif /* defined(ENABLE_TLS)*/
 
 
+#if defined(WITH_TLS)
 /* add a wildcard entry to this permitted peer. Entries are always
  * added at the tail of the list. pszStr and lenStr identify the wildcard
  * entry to be added. Note that the string is NOT \0 terminated, so
@@ -2658,6 +2663,8 @@ finalize_it:
 	}
 	LEAVE_RELPFUNC;
 }
+
+#endif /* #if defined(WITH_TLS) */
 
 #if  defined(WITH_TLS)
 /* Compile a wildcard - must not yet be compiled */
@@ -3351,7 +3358,7 @@ finalize_it:
 }
 RELP_DIAG_ALLOW_INT_TO_PTR_END
 
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpConnectTLSInit_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -3422,19 +3429,19 @@ finalize_it:
 	LEAVE_RELPFUNC;
 }
 
+#if defined(WITH_TLS)
 static relpRetVal LIBRELP_ATTR_NONNULL()
-relpTcpTLSSetPrio(NOTLS_UNUSED relpTcp_t *const pThis)
+relpTcpTLSSetPrio(relpTcp_t *const pThis)
 {
 	ENTER_RELPFUNC;
-	#if  defined(WITH_TLS)
 	if(pThis->pEngine->tls_lib == 0) {
 		iRet = relpTcpTLSSetPrio_gtls(pThis);
 	} else {
 		iRet = relpTcpTLSSetPrio_ossl(pThis);
 	}
-	#endif /* #ifdef  WITH_TLS*/
 	LEAVE_RELPFUNC;
 }
+#endif /* #if defined(WITH_TLS) */
 
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpLstnInitTLS(NOTLS_UNUSED relpTcp_t *const pThis)
@@ -3624,7 +3631,7 @@ relpTcpGetRtryDirection_gtls(relpTcp_t *const pThis)
 {
 	return gnutls_record_get_direction(pThis->session);
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpGetRtryDirection_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -3655,7 +3662,7 @@ relpTcpRtryHandshake_gtls(relpTcp_t *const pThis)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpRtryHandshake_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
