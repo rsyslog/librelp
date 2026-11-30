@@ -22,6 +22,16 @@ Requirements:
   removed; the CentOS 7 CI job was dropped.
 
 Changes:
+- OpenSSL: build without warnings against OpenSSL 3.5 (LTS), 4.0 and 4.1
+  ASN1_STRING_get_length() is used with OpenSSL 4.1 and newer, where
+  ASN1_STRING_length() is deprecated, and the certificate name helper
+  takes the const X509_NAME that OpenSSL 4.0 returns. With OpenSSL 3.0
+  and newer SSL_get1_peer_certificate() replaces the deprecated
+  SSL_get_peer_certificate(), so librelp also builds against OpenSSL
+  configured without deprecated APIs. The no-op SSL_CTX_set_ecdh_auto()
+  call was removed. No behaviour change.
+- CI: new job builds the current OpenSSL LTS (3.5) and the newest
+  OpenSSL release from source and runs the testbench against them.
 
 Contributed changes:
 - (filled in on release day)

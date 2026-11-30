@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rainer Gerhards and Others
+#
+# Build librelp against current upstream OpenSSL releases and run the
+# testbench. Distro containers lag behind upstream, so without this job
+# a new OpenSSL release is only noticed when users report problems.
+#
+# Series tested:
+#   3.5     - current OpenSSL LTS (supported until 2030-04)
+#   latest  - newest stable OpenSSL release of any series
+# The newest patch release of each series is resolved from the upstream
+# git tags at run time, so new patch and feature releases are picked up
+# without editing this file. Built OpenSSL trees are cached per version.
+---
+name: upstream OpenSSL
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  openssl_upstream:
+    # Builds directly on the runner host. Private copies have limited
+    # runners, so this job runs on the public repository only.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        series: ['3.5', 'latest']
+
+    steps:
+      - name: git checkout project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q autoconf autoconf-archive automake \
+            libtool pkg-config libgnutls28-dev valgrind
+
+      - name: resolve OpenSSL version
+        id: ver
+        env:
+          SERIES: ${{ matrix.series }}
+        run: |
+          tags="$(git ls-remote --tags --refs \
+            https://github.com/openssl/openssl.git 'openssl-*' |
+            sed -n 's|.*refs/tags/openssl-\([0-9]*\.[0-9]*\.[0-9]*\)$|\1|p')"
+          if [ "$SERIES" != "latest" ]; then
+            tags="$(printf '%s\n' "$tags" | grep "^${SERIES}\.")"
+          fi
+          version="$(printf '%s\n' "$tags" | sort -V | tail -n 1)"
+          if [ -z "$version" ]; then
+            echo "no OpenSSL release found for series $SERIES"
+            exit 1
+          fi
+          echo "OpenSSL series $SERIES -> $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prefix=$HOME/openssl-$version" >> "$GITHUB_OUTPUT"
+
+      - name: cache OpenSSL build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.ver.outputs.prefix }}
+          key: openssl-${{ steps.ver.outputs.version }}-${{ runner.os }}-v1
+
+      - name: build OpenSSL
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          PREFIX: ${{ steps.ver.outputs.prefix }}
+        run: |
+          cd "$RUNNER_TEMP"
+          url="https://github.com/openssl/openssl/releases/download"
+          url="$url/openssl-$VERSION/openssl-$VERSION.tar.gz"
+          curl -sSLf -o openssl.tar.gz "$url"
+          curl -sSLf -o openssl.tar.gz.sha256 "$url.sha256"
+          sum="$(awk '{print $1}' openssl.tar.gz.sha256)"
+          echo "$sum  openssl.tar.gz" | sha256sum -c -
+          tar xzf openssl.tar.gz
+          cd "openssl-$VERSION"
+          ./Configure --prefix="$PREFIX" --libdir=lib shared no-tests no-docs
+          make -j"$(nproc)"
+          make install_sw
+
+      - name: autoreconf
+        run: autoreconf -fvi
+
+      - name: configure
+        env:
+          PREFIX: ${{ steps.ver.outputs.prefix }}
+        run: |
+          export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig"
+          ./configure --enable-tls-openssl \
+            CFLAGS="-g -O2" LDFLAGS="-Wl,-rpath,$PREFIX/lib"
+          LD_LIBRARY_PATH="$PREFIX/lib" "$PREFIX/bin/openssl" version
+
+      # -Werror only for make: in configure it breaks the function checks
+      - name: make
+        run: make -j"$(nproc)" CFLAGS="-g -O2 -Werror"
+
+      - name: verify upstream OpenSSL is linked
+        env:
+          PREFIX: ${{ steps.ver.outputs.prefix }}
+        run: |
+          ldd src/.libs/librelp.so | grep -E 'libssl|libcrypto'
+          ldd src/.libs/librelp.so | grep -q "$PREFIX/lib/libssl"
+
+      - name: make check
+        run: make -j"$(nproc)" CFLAGS="-g -O2 -Werror" check
+
+      - name: show error logs (if we errored)
+        if: ${{ failure() || cancelled() }}
+        run: |
+          devtools/gather-check-logs.sh
+          cat failed-tests.log
