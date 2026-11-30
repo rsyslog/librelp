@@ -147,6 +147,7 @@ TESTS=  selftest_receive_watchdog.sh \
 	$(SOURCE_BIND_TESTS)
 TESTS+=session-limits.sh
 TESTS+=syslog-callback-failure.sh
+TESTS+=socket-cloexec.sh
 if BUILD_STATIC
 TESTS+=plain-send-sigpipe.sh
 TESTS+=txnr-wrap.sh
