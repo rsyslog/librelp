@@ -827,11 +827,29 @@ isAnonAuth(relpTcp_t *const pThis)
 	return pThis->ownCertFile == NULL && pThis->authmode == eRelpAuthMode_None;
 }
 
+/* The resolved name is handed to the application as the peer's host name,
+ * e.g. rsyslog uses it as fromhost and HOSTNAME fallback. DNS resolvers in
+ * glibc reject names with control characters, but /etc/hosts, NSS modules
+ * and other resolvers return them unchanged. Such a name is not a usable
+ * host name, so the numeric address is used instead.
+ */
+static int
+nameHasControlChars(const char *const name)
+{
+	const unsigned char *p;
+	for(p = (const unsigned char *)name ; *p != '\0' ; ++p) {
+		if(*p < 0x20 || *p == 0x7f)
+			return 1;
+	}
+	return 0;
+}
+
 /* Resolve the host name for a peer address (reverse lookup plus the check
  * that the PTR record does not contain a numeric address). This may block
  * for as long as the system resolver needs, so the engine runs it in a
  * resolver thread (see relp.c). It must therefore not touch any librelp
- * object. On failure, the numeric address szIP is used as name.
+ * object. On failure, or if the name contains control characters, the
+ * numeric address szIP is used as name.
  * Returns RELP_RET_MALICIOUS_HNAME if the PTR record is numeric; pszName
  * then holds a "[MALICIOUS:IP=...]" marker.
  */
@@ -843,7 +861,7 @@ relpTcpLookupHostName(const struct sockaddr *const pAddr, const socklen_t addrLe
 	int error;
 
 	error = getnameinfo(pAddr, addrLen, pszName, lenName, NULL, 0, NI_NAMEREQD);
-	if(error != 0) {
+	if(error != 0 || nameHasControlChars(pszName)) {
 		snprintf(pszName, lenName, "%s", szIP);
 		return RELP_RET_OK;
 	}
