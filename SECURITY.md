@@ -151,9 +151,11 @@ it lowers the severity, not the class.
 
 ## Supported Versions
 
-Security fixes go into the main branch and are published in the next
-librelp release. Only the latest release receives upstream fixes; older
-versions do not. Distributions may backport fixes to the versions they
+librelp has no daily builds. Releases are made when needed, not on a fixed
+schedule; a security fix can be the reason for a new release. Security
+fixes go into the main branch and are published in the next librelp
+release. Only the latest release receives upstream fixes; older versions
+do not. Distributions may backport fixes to the versions they
 ship.
 
 Releases are listed on the
