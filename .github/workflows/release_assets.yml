@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Rainer Gerhards and Others
+#
+# https://github.com/rsyslog/librelp
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Builds the official source tarball (make distcheck) for a release tag
+# and attaches it, with its SHA-256 file, to the GitHub release.
+#
+# - A pushed tag vX.Y.Z creates a DRAFT release whose text is the
+#   "Version X.Y.Z" section of ChangeLog plus the SHA-256 line. The
+#   maintainer reviews and publishes the draft.
+# - A release created in the GitHub UI (which creates the tag) gets the
+#   tarball attached; an empty release text is filled from ChangeLog.
+# - An asset that is already attached is never replaced: a published
+#   tarball must not change its checksum.
+---
+name: release assets
+
+on:
+  push:
+    tags:
+      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Existing tag to build the release assets for (e.g. v2.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-assets-${{ github.event.release.tag_name || github.event.inputs.tag_name || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.repository == 'rsyslog/librelp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: resolve tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          REL_TAG: ${{ github.event.release.tag_name }}
+          IN_TAG: ${{ github.event.inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            release) tag="$REL_TAG" ;;
+            workflow_dispatch) tag="$IN_TAG" ;;
+            *) tag="$REF_NAME" ;;
+          esac
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: tag '$tag' is not of the form vX.Y.Z" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          persist-credentials: false
+
+      - name: install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config \
+            libgnutls28-dev libssl-dev
+
+      - name: check version and build tarball
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          ac_version=$(sed -n 's/^AC_INIT(\[librelp\], \[\([^]]*\)\].*/\1/p' configure.ac)
+          if [ "$ac_version" != "$version" ]; then
+            echo "ERROR: configure.ac says '$ac_version', tag says '$version'" >&2
+            exit 1
+          fi
+          autoreconf -fvi
+          ./configure --enable-tls --enable-tls-openssl
+          make -j"$(nproc)" distcheck
+          tarball="librelp-$version.tar.gz"
+          test -f "$tarball"
+          sha256sum "$tarball" > "$tarball.sha256"
+          section=$(awk -v v="$version" '
+            $0 ~ "^Version " v " " { f = 1; next }
+            f && /^-------/ { exit }
+            f { print }' ChangeLog)
+          if [ -z "${section//[[:space:]]/}" ]; then
+            echo "ERROR: ChangeLog has no 'Version $version' section" >&2
+            exit 1
+          fi
+          {
+            echo '```text'
+            printf '%s\n' "$section"
+            echo '```'
+            echo
+            echo "SHA256 ($tarball) = $(cut -d' ' -f1 "$tarball.sha256")"
+          } > release-notes.md
+
+      - name: keep release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            librelp-*.tar.gz
+            librelp-*.tar.gz.sha256
+            release-notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: fetch release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: create or update release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c librelp-*.tar.gz.sha256
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft \
+              --title "librelp ${TAG#v}" --notes-file release-notes.md
+          elif [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
+            gh release edit "$TAG" --notes-file release-notes.md
+          fi
+          have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+          for f in librelp-*.tar.gz librelp-*.tar.gz.sha256; do
+            if grep -qxF "$f" <<<"$have"; then
+              echo "$f is already attached; not replaced"
+            else
+              gh release upload "$TAG" "$f"
+            fi
+          done
