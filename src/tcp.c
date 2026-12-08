@@ -3189,10 +3189,10 @@ relpTcpSend_ossl(relpTcp_t *const pThis, relpOctet_t *const pBuf, ssize_t *const
 		const int err = SSL_get_error(pThis->ssl, written);
 		if(	err == SSL_ERROR_ZERO_RETURN ) {
 			pThis->pEngine->dbgprint((char*)"relpTcpSend_ossl: SSL_ERROR_ZERO_RETURN received, "
-				"retry next time\n");
-			pThis->rtryOp = relpTCP_RETRY_send;
-			pThis->rtryOsslErr = err; /* Store SSL ErrorCode into */
-			written = 0;
+				"peer closed the TLS connection\n");
+			pThis->rtryOp = relpTCP_RETRY_none;
+			pThis->rtryOsslErr = SSL_ERROR_NONE;
+			ABORT_FINALIZE(RELP_RET_IO_ERR);
 		} else if(err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
 			/* Check for SSL Shutdown: simply abort then (is this right???) */
 			if(SSL_get_shutdown(pThis->ssl) == SSL_RECEIVED_SHUTDOWN) {

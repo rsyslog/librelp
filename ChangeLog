@@ -25,6 +25,20 @@ Changes:
 - build: no unused-function warnings in builds without TLS support
   The TLS stub functions are now only compiled when at least one TLS
   library is enabled.
+- relp: transaction number wraps to 1 after 999,999,999 as specified
+  Previously the next number was 1,000,000,000, which neither side
+  accepts, so a session stopped working after 999,999,999 frames until
+  it was re-established. Both peers need this fix for a seamless wrap.
+- OpenSSL: a TLS close by the peer while sending is now an I/O error
+  Previously the sender treated it as a retry and kept trying until the
+  timeout; the receive path already handled it as an error.
+- session: fix cleanup in error paths
+  Two pointers were destructed uninitialized when building a response
+  frame or the offers ran out of memory; the offers object leaked when
+  converting it to a string failed; the server port was copied again on
+  every reconnect of a client without a host.
+- cleanup: corrected debug message for an exceeded window, removed dead
+  code and stale comments.
 
 Contributed changes:
 - (filled in on release day)

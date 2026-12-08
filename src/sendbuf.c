@@ -179,23 +179,10 @@ relpSendbufSendAll(relpSendbuf_t *pThis, relpSess_t *pSess, int bAddToUnacked)
 		if((iRet = relpSessAddUnacked(pSess, pThis)) != RELP_RET_OK) {
 			FINALIZE;
 		}
-pSess->pEngine->dbgprint((char*)"sendbuf added to unacked list\n");
-#if 0
-{
-	relpSessUnacked_t *pUnackedEtry;
-	pUnackedEtry = pThis->pUnackedLstRoot;
-	if(pUnackedEtry != NULL) {
-		pThis->pEngine->dbgprint((char*)"resending frame '%s'\n",
-			pUnackedEtry->pSendbuf->pData + 9 - pUnackedEtry->pSendbuf->lenTxnr);
-		CHKRet(relpFrameRewriteTxnr(pUnackedEtry->pSendbuf, pThis->txnr));
-		pThis->txnr = relpEngineNextTXNR(pThis->txnr);
-		CHKRet(relpSendbufSendAll(pUnackedEtry->pSendbuf, pThis, 0));
-		pUnackedEtry = pUnackedEtry->pNext;
+		pSess->pEngine->dbgprint((char*)"sendbuf added to unacked list\n");
+	} else {
+		pSess->pEngine->dbgprint((char*)"sendbuf NOT added to unacked list\n");
 	}
-}
-#endif
-	}
-else pSess->pEngine->dbgprint((char*)"sendbuf NOT added to unacked list\n");
 
 finalize_it:
 	if(iRet != RELP_RET_OK && bAddToUnacked)
