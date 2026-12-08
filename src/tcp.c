@@ -3447,12 +3447,46 @@ relpTcpConnectTLSInit_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
  * abstracts TLS calls between various libs (no tls/gtls/ossl).
  */
 
+#if defined(WITH_TLS)
+/* A permitted-peer list means that only the listed peers may connect
+ * (see relpSrvAddPermittedPeer()). With the default auth mode "none"
+ * the list used to be ignored and anonymous TLS was used, so any peer
+ * was accepted. Make the list effective: without an explicit auth mode,
+ * check the peer certificate against the list by fingerprint, as the
+ * GnuTLS listener with an own certificate already did. A listener
+ * without an own certificate cannot request client certificates, so
+ * such a configuration is rejected instead of silently running open.
+ * bIsListener is 1 for the listening socket, 0 for a client.
+ */
+static relpRetVal LIBRELP_ATTR_NONNULL()
+relpTcpEnforcePermittedPeers(relpTcp_t *const pThis, const int bIsListener)
+{
+	ENTER_RELPFUNC;
+	if(pThis->permittedPeers.nmemb == 0 || pThis->authmode != eRelpAuthMode_None)
+		FINALIZE;
+
+	if(bIsListener && pThis->ownCertFile == NULL) {
+		callOnErr(pThis, (char*)"permitted peers are configured, but the listener has "
+			"no own certificate, so peers cannot be authenticated; configure "
+			"a certificate or remove the permitted peers", RELP_RET_ERR_TLS_SETUP);
+		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
+	}
+	pThis->pEngine->dbgprint((char*)"librelp: permitted peers set without auth mode, "
+		"using fingerprint auth mode\n");
+	pThis->authmode = eRelpAuthMode_Fingerprint;
+
+finalize_it:
+	LEAVE_RELPFUNC;
+}
+#endif /* #if defined(WITH_TLS) */
+
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpConnectTLSInit(NOTLS_UNUSED relpTcp_t *const pThis)
 {
 	ENTER_RELPFUNC;
 	#if  defined(WITH_TLS)
 	if(pThis->bEnableTLS) {
+		CHKRet(relpTcpEnforcePermittedPeers(pThis, 0));
 		// Only DEBUG this if TLS enabled!
 		pThis->pEngine->dbgprint((char*)"relpTcpConnectTLSInit: lib: %d\n", pThis->pEngine->tls_lib);
 		if(pThis->pEngine->tls_lib == 0) {
@@ -3524,12 +3558,14 @@ relpTcpLstnInitTLS(NOTLS_UNUSED relpTcp_t *const pThis)
 	ENTER_RELPFUNC;
 	#if  defined(WITH_TLS)
 	if(pThis->bEnableTLS) {
+		CHKRet(relpTcpEnforcePermittedPeers(pThis, 1));
 		if(pThis->pEngine->tls_lib == 0) {
 			iRet = relpTcpLstnInitTLS_gtls(pThis);
 		} else {
 			iRet = relpTcpLstnInitTLS_ossl(pThis);
 		}
 	}
+finalize_it:
 	#endif /* #ifdef  WITH_TLS*/
 	LEAVE_RELPFUNC;
 
