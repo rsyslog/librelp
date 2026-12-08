@@ -245,6 +245,55 @@ finalize_it:
 }
 
 
+/* Like relpSessAcceptAndConstruct(), but the reverse lookup and TLS setup
+ * are deferred. The peer address is returned for the lookup; the session
+ * must not be used before relpSessAcceptFinish() succeeded.
+ */
+relpRetVal
+relpSessAcceptAndConstructDeferred(relpSess_t **ppThis, relpSrv_t *const pSrv, const int sock,
+	struct sockaddr_storage *const pAddr, socklen_t *const pAddrLen)
+{
+	relpSess_t *pThis = NULL;
+
+	ENTER_RELPFUNC;
+	assert(ppThis != NULL);
+	RELPOBJ_assert(pSrv, Srv);
+	assert(sock >= 0);
+
+	CHKRet(relpSessConstruct(&pThis, pSrv->pEngine, RELP_SRV_CONN, pSrv, pSrv->pUsr));
+	CHKRet(relpTcpAcceptConnReqDeferred(&pThis->pTcp, sock, pSrv, pAddr, pAddrLen));
+	pThis->maxDataSize = relpSrvGetReceiveLimit(pSrv);
+
+	*ppThis = pThis;
+
+finalize_it:
+	if(iRet != RELP_RET_OK) {
+		if(pThis != NULL)
+			relpSessDestruct(&pThis);
+	}
+	LEAVE_RELPFUNC;
+}
+
+/* Complete a deferred accept: store the resolved host name (NULL keeps the
+ * numeric address), start TLS and restart the open deadline, which must not
+ * include the time spent waiting for the resolver.
+ */
+relpRetVal
+relpSessAcceptFinish(relpSess_t *const pThis, const char *const pszHostName)
+{
+	struct timespec now;
+	ENTER_RELPFUNC;
+	RELPOBJ_assert(pThis, Sess);
+	if(pszHostName != NULL)
+		CHKRet(relpTcpSetRemHostName(pThis->pTcp, pszHostName));
+	CHKRet(relpTcpAcceptConnReqFinish(pThis->pTcp, pThis->pSrv));
+	if(clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+		pThis->acceptedAt = pThis->lastActivity = now.tv_sec;
+finalize_it:
+	LEAVE_RELPFUNC;
+}
+
+
 /* receive data from a socket
  * The following function is called when the relp engine has detected
  * that data is available on the socket. This function reads the available
