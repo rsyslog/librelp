@@ -999,6 +999,20 @@ relpTcpSetConnTimeout(relpTcp_t *const pThis, const int seconds)
 	LEAVE_RELPFUNC;
 }
 
+/* Mark a socket close-on-exec, so that it is not inherited by programs
+ * the application starts (e.g. rsyslog's omprog). Failure is not fatal:
+ * the socket works either way, it is only reported in the debug log.
+ */
+static void
+relpTcpSetCloexec(relpEngine_t *const pEngine, const int sock)
+{
+	const int flags = fcntl(sock, F_GETFD);
+	if(flags == -1 || fcntl(sock, F_SETFD, flags | FD_CLOEXEC) == -1) {
+		pEngine->dbgprint((char*)"librelp: cannot set FD_CLOEXEC on fd %d, errno %d\n",
+			sock, errno);
+	}
+}
+
 #if defined(WITH_TLS)
 /* relpTcpConnect() leaves the socket in non-blocking mode. The client
  * side TLS setup of both libraries runs its handshake on a blocking
@@ -2076,6 +2090,7 @@ relpTcpDoAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv
 		pSrv->pEngine->dbgprint((char*)"END SLEEP\n");
 		ABORT_FINALIZE(RELP_RET_ACCEPT_ERR);
 	}
+	relpTcpSetCloexec(pEngine, iNewSock);
 
 	/* construct our object so that we can use it... */
 	CHKRet(relpTcpConstruct(&pThis, pEngine, RELP_SRV_CONN, pSrv));
@@ -2870,6 +2885,7 @@ relpTcpLstnInit(relpTcp_t *const pThis, unsigned char *pLstnPort, unsigned char 
 				 */
 			continue;
 		}
+		relpTcpSetCloexec(pThis->pEngine, *s);
 
 #ifdef IPV6_V6ONLY
 		if (r->ai_family == AF_INET6) {
@@ -3694,6 +3710,7 @@ relpTcpConnect(relpTcp_t *const pThis,
 	if((pThis->sock = socket(destination->ai_family, destination->ai_socktype, destination->ai_protocol)) == -1) {
 		ABORT_FINALIZE(RELP_RET_IO_ERR);
 	}
+	relpTcpSetCloexec(pThis->pEngine, pThis->sock);
 	bindError = relpSourceBindApply(binding, pThis->sock, destination->ai_family);
 	if(bindError != 0) {
 		char errStr[1200];
