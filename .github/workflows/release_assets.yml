@@ -24,7 +24,8 @@
 # - A release created in the GitHub UI (which creates the tag) gets the
 #   tarball attached; an empty release text is filled from ChangeLog.
 # - An asset that is already attached is never replaced: a published
-#   tarball must not change its checksum.
+#   tarball must not change its checksum, and since make dist is not
+#   bit-reproducible no checksum file is added next to an earlier tarball.
 ---
 name: release assets
 
@@ -162,10 +163,11 @@ jobs:
             gh release edit "$TAG" --notes-file release-notes.md
           fi
           have=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          for f in librelp-*.tar.gz librelp-*.tar.gz.sha256; do
-            if grep -qxF "$f" <<<"$have"; then
-              echo "$f is already attached; not replaced"
-            else
-              gh release upload "$TAG" "$f"
-            fi
-          done
+          tarball=$(ls librelp-*.tar.gz)
+          if grep -qxF "$tarball" <<<"$have"; then
+            # make dist is not bit-reproducible: never add a checksum of
+            # this build next to a tarball that was attached earlier
+            echo "$tarball is already attached; nothing replaced or added"
+            exit 0
+          fi
+          gh release upload "$TAG" "$tarball" "$tarball.sha256"
