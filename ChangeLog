@@ -1,7 +1,53 @@
 ----------------------------------------------------------------------
-Version 2.0.0 - unreleased
+Version 2.0.0 - 2026-12-08
 librelp 2.0 requires current TLS libraries; code for old OpenSSL and
-GnuTLS versions has been removed.
+GnuTLS versions has been removed. It also fixes three security issues
+(GHSA-8pw7-jx9p-rrp7, GHSA-p489-3798-m6fx, GHSA-w3p8-4q7g-cj6v).
+
+Security fixes:
+- TLS: a permitted-peer list is now enforced when no auth mode is set
+  [GHSA-8pw7-jx9p-rrp7, CVE-2026-146709]
+  If permitted peers were configured but tls.authmode was left at its
+  default, librelp ignored the peer list and used anonymous TLS (OpenSSL
+  always, GnuTLS when no own certificate was set). Any network peer could
+  then connect to a listener and inject messages, and a client accepted
+  any server. The peer list is now checked by fingerprint in this case,
+  as the GnuTLS listener with an own certificate already did.
+  BEHAVIOUR CHANGE: a listener with permitted peers but without its own
+  certificate now refuses to start, because it cannot authenticate peers.
+  Permitted peers given as names need tls.authmode "name".
+  Workaround for older releases: set tls.authmode explicitly ("fingerprint"
+  or "name") and configure an own certificate.
+  Found independently by enclave.ai and by Anthropic (Claude OSS Scan,
+  ANT-2026-P0ODZ7N5).
+
+- OpenSSL: fix a memory leak per connection when tls.tlscfgcmd is set
+  [GHSA-p489-3798-m6fx, CVE-2026-146710]
+  Applying the TLS configuration commands allocated an SSL_CONF_CTX that
+  was never freed, once per accepted connection and per client connect.
+  Any host that can reach a listener could grow its memory by opening
+  connections, without credentials and without completing the TLS
+  handshake. GnuTLS builds and configurations without tls.tlscfgcmd are
+  not affected.
+  Workaround for older releases: do not set tls.tlscfgcmd, or use GnuTLS.
+  Thanks to enclave.ai for finding and reporting this issue.
+
+- server: reverse DNS lookups no longer block the event loop
+  [GHSA-w3p8-4q7g-cj6v, CVE-2026-146711]
+  With DNS lookups enabled (the rsyslog imrelp default), the host name of
+  each new connection was resolved in the single event loop thread. A peer
+  whose PTR records do not answer could stall RELP reception for all
+  senders for about ten seconds per connection; a failing DNS server had
+  the same effect. Lookups now run in a small pool of resolver threads and
+  the new connection waits without blocking other sessions.
+  BEHAVIOUR CHANGE: a connection waits at most 2 seconds for its name and
+  then uses the numeric address; the same happens at once if more than
+  1024 lookups are pending. Shutdown waits for lookups that are still
+  running (at most the resolver timeout).
+  Workaround for older releases: disable DNS lookups (rsyslog:
+  global(net.enableDNS="off")) or restrict the RELP port to known senders.
+  Found independently by enclave.ai and by Anthropic (Claude OSS Scan,
+  ANT-2026-JBMEL2S6).
 
 Requirements:
 - TLS: the OpenSSL driver requires OpenSSL 1.1.1 or newer, the GnuTLS
@@ -56,8 +102,6 @@ Changes:
 - CI: new job builds the current OpenSSL LTS (3.5) and the newest
   OpenSSL release from source and runs the testbench against them.
 
-Contributed changes:
-- (filled in on release day)
 ----------------------------------------------------------------------
 Version 1.15.0 - 2026-11-29
 librelp is now completely licensed under the Apache License 2.0. Apart
