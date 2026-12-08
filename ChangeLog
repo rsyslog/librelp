@@ -46,7 +46,8 @@ Security fixes:
   running (at most the resolver timeout).
   Workaround for older releases: disable DNS lookups (rsyslog:
   global(net.enableDNS="off")) or restrict the RELP port to known senders.
-  Thanks to enclave.ai for finding and reporting this issue.
+  Found independently by enclave.ai and by Anthropic (Claude OSS Scan,
+  ANT-2026-JBMEL2S6).
 
 Requirements:
 - TLS: the OpenSSL driver requires OpenSSL 1.1.1 or newer, the GnuTLS
