@@ -52,6 +52,10 @@
 #	if OPENSSL_VERSION_NUMBER >= 0x30000000L && !defined(LIBRESSL_VERSION_NUMBER)
 #		include <openssl/bioerr.h>
 #	endif
+#	if OPENSSL_VERSION_NUMBER < 0x30000000L || defined(LIBRESSL_VERSION_NUMBER)
+	/* the "get1" name was added in OpenSSL 3.0, the old one is deprecated */
+#		define SSL_get1_peer_certificate(ssl) SSL_get_peer_certificate(ssl)
+#	endif
 #endif /* #ifdef ENABLE_TLS_OPENSSL */
 
 
@@ -335,6 +339,21 @@ finalize_it:
 	LEAVE_RELPFUNC;
 }
 
+/* Length of an ASN1_STRING. OpenSSL 4.1 deprecates ASN1_STRING_length()
+ * in favour of ASN1_STRING_get_length(). A negative legacy result maps to
+ * SIZE_MAX, which callers reject as too long.
+ */
+static size_t
+relpOsslAsn1StrLen(const ASN1_STRING *const str)
+{
+#if OPENSSL_VERSION_NUMBER >= 0x40100000L && !defined(LIBRESSL_VERSION_NUMBER)
+	return ASN1_STRING_get_length(str);
+#else
+	const int len = ASN1_STRING_length(str);
+	return (len < 0) ? SIZE_MAX : (size_t) len;
+#endif
+}
+
 /* Check the peer's ID in name auth mode. */
 static int
 relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
@@ -354,7 +373,7 @@ relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 	int gtype;
 	ASN1_STRING *asDnsName;
 	const unsigned char *sanData;
-	int sanLen;
+	size_t sanLen;
 	char sanName[1024];
 
 	ENTER_RELPFUNC;
@@ -389,10 +408,10 @@ relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 					continue;
 				if(asDnsName == NULL)
 					ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
-				sanLen = ASN1_STRING_length(asDnsName);
+				sanLen = relpOsslAsn1StrLen(asDnsName);
 
 				sanData = ASN1_STRING_get0_data(asDnsName);
-				if(sanLen <= 0 || (size_t)sanLen >= sizeof(sanName) || sanData == NULL
+				if(sanLen == 0 || sanLen >= sizeof(sanName) || sanData == NULL
 				   || memchr(sanData, '\0', sanLen) != NULL)
 					ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
 				memcpy(sanName, sanData, sanLen);
@@ -441,7 +460,7 @@ finalize_it:
  * A missing certificate or name yields "(none)".
  */
 static void
-relpTcpCertNameText(X509_NAME *const name, char *const buf, const size_t lenBuf)
+relpTcpCertNameText(const X509_NAME *const name, char *const buf, const size_t lenBuf)
 {
 	if(name == NULL || X509_NAME_oneline(name, buf, (int) lenBuf) == NULL) {
 		snprintf(buf, lenBuf, "(none)");
@@ -1356,8 +1375,9 @@ relpTcpInitTLS(relpTcp_t *const pThis)
 	SSL_CTX_set_options(pThis->ctx, SSL_OP_NO_SSLv3);		/* Disable insecure SSLv3 Protocol */
 	SSL_CTX_sess_set_cache_size(pThis->ctx,1024);			/* TODO: make configurable? */
 
-	/* Enable Support for automatic EC temporary key parameter selection. */
-	SSL_CTX_set_ecdh_auto(pThis->ctx, 1);
+	/* No SSL_CTX_set_ecdh_auto(): automatic ECDH curve selection is
+	 * always on since OpenSSL 1.1.0, where the macro is a no-op.
+	 */
 
 	SSL_CTX_set_timeout(pThis->ctx, 30);	/* Default Session Timeout, TODO: Make configureable */
 	SSL_CTX_set_mode(pThis->ctx, SSL_MODE_AUTO_RETRY);
@@ -1397,7 +1417,7 @@ relpTcpChkPeerAuth(relpTcp_t *const pThis)
 	ENTER_RELPFUNC;
 
 	/* Get peer certificate from SSL */
-	certpeer = SSL_get_peer_certificate(pThis->ssl);
+	certpeer = SSL_get1_peer_certificate(pThis->ssl);
 	if ( certpeer == NULL ) {
 		if(pThis->authmode == eRelpAuthMode_None ) {
 			pThis->pEngine->dbgprint((char*)"relpTcpChkPeerAuth: peer certificate for [%p] invalid, "
