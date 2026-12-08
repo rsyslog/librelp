@@ -69,7 +69,8 @@ typedef struct relpEngSrvLst_s {
 /* type of object stored in epoll descriptor */
 typedef enum {
 	epolld_lstn,
-	epolld_sess
+	epolld_sess,
+	epolld_rdns	/* wake-up pipe of the reverse DNS resolver */
 } epolld_type_t;
 
 /* an epoll descriptor. contains all information necessary to process
@@ -145,8 +146,10 @@ struct relpEngine_s {
 	unsigned openTimeout; /* absolute deadline for completing a server open, seconds */
 	unsigned idleTimeout; /* inactivity deadline for established server sessions, seconds */
 
+	struct relpRdns_s *pRdns; /**< resolver for deferred reverse lookups, NULL until needed */
 #	if defined(HAVE_EPOLL_CREATE1) || defined(HAVE_EPOLL_CREATE)
 	int efd;	/**< file descriptor for epoll */
+	epolld_t *rdnsEpd; /**< epoll entry of the resolver wake-up pipe */
 #	endif
 	int bStop;	/* set to 1 to stop server after next select */
 	int *bShutdownImmdt; /* if non-NULL provides a kind of "external" */
@@ -212,7 +215,7 @@ struct relpEngine_s {
 
 /* some macro-implemented functionality of the RELP engine */
 #define relpEngineNextTXNR(txnr) \
-	((txnr > 999999999) ? 1 : txnr + 1)
+	((txnr >= 999999999) ? 1 : txnr + 1)
 
 static inline int relpEngineShouldStop(relpEngine_t *pThis) {
 	return     pThis->bStop

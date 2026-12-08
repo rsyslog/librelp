@@ -569,6 +569,14 @@ int main(int argc, char *argv[]) {
 			for(iPeer = 0 ; iPeer < nPermittedPeers ; ++iPeer) {
 				TRY(relpSrvAddPermittedPeer(pRelpSrv, permittedPeers[iPeer]));
 			}
+		} else if(nPermittedPeers > 0) {
+			/* permitted peers without auth mode: the library must not
+			 * silently ignore the peer list (tls-permitted-peer-no-authmode.sh) */
+			if(caCertFile != NULL)
+				TRY(relpSrvSetCACert(pRelpSrv, caCertFile));
+			for(iPeer = 0 ; iPeer < nPermittedPeers ; ++iPeer) {
+				TRY(relpSrvAddPermittedPeer(pRelpSrv, permittedPeers[iPeer]));
+			}
 		}
 		if(myCertFile != NULL) {
 			TRY(relpSrvSetOwnCert(pRelpSrv, myCertFile));

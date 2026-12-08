@@ -85,9 +85,13 @@
 
 static relpRetVal LIBRELP_ATTR_NONNULL() relpTcpAcceptConnReqInitTLS(NOTLS_UNUSED relpTcp_t *const pThis,
 	NOTLS_UNUSED relpSrv_t *const pSrv);
+#if defined(WITH_TLS)
 static relpRetVal relpTcpPermittedPeerWildcardCompile(tcpPermittedPeerEntry_t *pEtry);
+#endif
 static relpRetVal LIBRELP_ATTR_NONNULL() relpTcpLstnInitTLS(relpTcp_t *const pThis);
+#if defined(WITH_TLS)
 static relpRetVal LIBRELP_ATTR_NONNULL() relpTcpTLSSetPrio(relpTcp_t *const pThis);
+#endif
 
 /* helper to call onErr if set */
 static void
@@ -823,6 +827,41 @@ isAnonAuth(relpTcp_t *const pThis)
 	return pThis->ownCertFile == NULL && pThis->authmode == eRelpAuthMode_None;
 }
 
+/* Resolve the host name for a peer address (reverse lookup plus the check
+ * that the PTR record does not contain a numeric address). This may block
+ * for as long as the system resolver needs, so the engine runs it in a
+ * resolver thread (see relp.c). It must therefore not touch any librelp
+ * object. On failure, the numeric address szIP is used as name.
+ * Returns RELP_RET_MALICIOUS_HNAME if the PTR record is numeric; pszName
+ * then holds a "[MALICIOUS:IP=...]" marker.
+ */
+relpRetVal
+relpTcpLookupHostName(const struct sockaddr *const pAddr, const socklen_t addrLen,
+	const char *const szIP, char *const pszName, const size_t lenName)
+{
+	struct addrinfo hints, *res;
+	int error;
+
+	error = getnameinfo(pAddr, addrLen, pszName, lenName, NULL, 0, NI_NAMEREQD);
+	if(error != 0) {
+		snprintf(pszName, lenName, "%s", szIP);
+		return RELP_RET_OK;
+	}
+	memset (&hints, 0, sizeof (struct addrinfo));
+	hints.ai_flags = AI_NUMERICHOST;
+	hints.ai_socktype = SOCK_STREAM;
+	/* we now do a lookup once again. This one should fail,
+	 * because we should not have obtained a non-numeric address. If
+	 * we got a numeric one, someone messed with DNS!
+	 */
+	if(getaddrinfo(pszName, NULL, &hints, &res) == 0) {
+		freeaddrinfo (res);
+		snprintf(pszName, lenName, "[MALICIOUS:IP=%s]", szIP);
+		return RELP_RET_MALICIOUS_HNAME;
+	}
+	return RELP_RET_OK;
+}
+
 /* Set pRemHost based on the address provided. This is to be called upon accept()ing
  * a connection request. It must be provided by the socket we received the
  * message on as well as a NI_MAXHOST size large character buffer for the FQDN.
@@ -830,17 +869,18 @@ isAnonAuth(relpTcp_t *const pThis)
  * for some explanation of the code found below. If we detect a malicious
  * hostname, we return RELP_RET_MALICIOUS_HNAME and let the caller decide
  * on how to deal with that.
+ * If bResolve is 0, no reverse lookup is done and the numeric address is
+ * used as host name; the engine then resolves it later without blocking.
  * rgerhards, 2008-03-31
  */
 static relpRetVal
-relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr)
+relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr, const int bResolve)
 {
 	relpEngine_t *pEngine;
 	int error;
 	unsigned char szIP[NI_MAXHOST] = "";
 	unsigned char szHname[NI_MAXHOST+64] = ""; /* 64 extra bytes for message text */
 	unsigned char szPort[NI_MAXSERV] = "";
-	struct addrinfo hints, *res;
 	size_t len;
 
 	ENTER_RELPFUNC;
@@ -857,26 +897,12 @@ relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr)
 		ABORT_FINALIZE(RELP_RET_INVALID_HNAME);
 	}
 
-	if(pEngine->bEnableDns) {
-		error = getnameinfo(pAddr, SALEN(pAddr), (char*)szHname, sizeof(szHname), NULL, 0, NI_NAMEREQD);
-		if(error == 0) {
-			memset (&hints, 0, sizeof (struct addrinfo));
-			hints.ai_flags = AI_NUMERICHOST;
-			hints.ai_socktype = SOCK_STREAM;
-			/* we now do a lookup once again. This one should fail,
-			 * because we should not have obtained a non-numeric address. If
-			 * we got a numeric one, someone messed with DNS!
-			 */
-			if(getaddrinfo((char*)szHname, NULL, &hints, &res) == 0) {
-				freeaddrinfo (res);
-				/* OK, we know we have evil, so let's indicate this to our caller */
-				snprintf((char*)szHname, sizeof(szHname), "[MALICIOUS:IP=%s]", szIP);
-				pEngine->dbgprint((char*)"Malicious PTR record, "
-					"IP = \"%s\" HOST = \"%s\"", szIP, szHname);
-				iRet = RELP_RET_MALICIOUS_HNAME;
-			}
-		} else {
-			strcpy((char*)szHname, (char*)szIP);
+	if(bResolve && pEngine->bEnableDns) {
+		iRet = relpTcpLookupHostName(pAddr, SALEN(pAddr), (char*)szIP,
+			(char*)szHname, sizeof(szHname));
+		if(iRet == RELP_RET_MALICIOUS_HNAME) {
+			pEngine->dbgprint((char*)"Malicious PTR record, "
+				"IP = \"%s\" HOST = \"%s\"", szIP, szHname);
 		}
 	} else {
 		strcpy((char*)szHname, (char*)szIP);
@@ -909,6 +935,23 @@ relpTcpSetRemHost(relpTcp_t *const pThis, struct sockaddr *pAddr)
 	}
 	memcpy(pThis->pRemHostPort, szPort, len);
 
+finalize_it:
+	LEAVE_RELPFUNC;
+}
+
+/* Replace the host name of an accepted connection with the result of a
+ * deferred reverse lookup.
+ */
+relpRetVal
+relpTcpSetRemHostName(relpTcp_t *const pThis, const char *const pszName)
+{
+	unsigned char *pNew;
+	ENTER_RELPFUNC;
+	RELPOBJ_assert(pThis, Tcp);
+	if((pNew = (unsigned char*) strdup(pszName)) == NULL)
+		ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+	free(pThis->pRemHostName);
+	pThis->pRemHostName = pNew;
 finalize_it:
 	LEAVE_RELPFUNC;
 }
@@ -973,6 +1016,20 @@ relpTcpSetConnTimeout(relpTcp_t *const pThis, const int seconds)
 	RELPOBJ_assert(pThis, Tcp);
 	pThis->connectTimeoutSec = seconds;
 	LEAVE_RELPFUNC;
+}
+
+/* Mark a socket close-on-exec, so that it is not inherited by programs
+ * the application starts (e.g. rsyslog's omprog). Failure is not fatal:
+ * the socket works either way, it is only reported in the debug log.
+ */
+static void
+relpTcpSetCloexec(relpEngine_t *const pEngine, const int sock)
+{
+	const int flags = fcntl(sock, F_GETFD);
+	if(flags == -1 || fcntl(sock, F_SETFD, flags | FD_CLOEXEC) == -1) {
+		pEngine->dbgprint((char*)"librelp: cannot set FD_CLOEXEC on fd %d, errno %d\n",
+			sock, errno);
+	}
 }
 
 #if defined(WITH_TLS)
@@ -1161,7 +1218,7 @@ finalize_it:
 	}
 	LEAVE_RELPFUNC;
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpTLSSetPrio_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -1206,7 +1263,7 @@ finalize_it:
 	pThis->pEngine->dbgprint((char*)"relpTcpTLSSetPrio_ossl: Setting ciphers '%s' iRet=%d\n", pristring, iRet);
 	LEAVE_RELPFUNC;
 }
-#else
+#elif defined(WITH_TLS)
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpTLSSetPrio_ossl(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -1270,7 +1327,7 @@ finalize_it:
 }
 RELP_DIAG_ALLOW_INT_TO_PTR_END
 
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpAcceptConnReqInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis, LIBRELP_ATTR_UNUSED relpSrv_t *const pSrv)
 {
@@ -1586,6 +1643,11 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 			// Create CTX Config Helper
 			SSL_CONF_CTX *cctx;
 			cctx = SSL_CONF_CTX_new();
+			if (cctx == NULL) {
+				callOnErr(pThis, (char*)"relpTcpSetSslConfCmd_ossl: cannot allocate "
+					"SSL_CONF_CTX", RELP_RET_OUT_OF_MEMORY);
+				ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+			}
 			if (pThis->sslState == osslServer) {
 				SSL_CONF_CTX_set_flags(cctx, SSL_CONF_FLAG_SERVER);
 			} else {
@@ -1657,6 +1719,10 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 				callOnErr(pThis, errmsg, RELP_RET_ERR_TLS);
 				relpTcpLastSSLErrorMsg(0, pThis, "relpTcpSetSslConfCmd_ossl");
 			}
+			/* The settings now live in the SSL object or context; the
+			 * helper is needed no longer. It was leaked before, once per
+			 * accepted connection (finder: enclave.ai). */
+			SSL_CONF_CTX_free(cctx);
 		}
 #else
 		snprintf(errmsg, sizeof(errmsg),
@@ -1667,6 +1733,9 @@ relpTcpSetSslConfCmd_ossl(relpTcp_t *const pThis, char *tlsConfigCmd)
 #endif
 	}
 
+#if OPENSSL_VERSION_NUMBER >= 0x10002000L && !defined(LIBRESSL_VERSION_NUMBER)
+finalize_it:
+#endif
 	LEAVE_RELPFUNC;
 }
 
@@ -1884,7 +1953,7 @@ RELP_DIAG_ALLOW_INT_TO_PTR_END
 
 
 
-#else /* #ifdef ENABLE_TLS_OPENSSL*/
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS_OPENSSL*/
 /* here follow stub functions to use when openssl is not enabled */
 
 static int
@@ -2012,10 +2081,15 @@ doSleep(int iSeconds, const int iuSeconds)
 
 /* accept an incoming connection request, sock provides the socket on which we can
  * accept the new session.
+ * If pAddrOut is NULL, the host name is resolved and TLS is set up right away.
+ * Otherwise only the numeric address is stored, the peer address is returned
+ * in *pAddrOut / *pAddrLen for a later, non-blocking reverse lookup, and the
+ * caller must call relpTcpAcceptConnReqFinish() before the connection is used.
  * rgerhards, 2008-03-17
  */
-relpRetVal
-relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
+static relpRetVal
+relpTcpDoAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv,
+	struct sockaddr_storage *const pAddrOut, socklen_t *const pAddrLen)
 {
 	relpTcp_t *pThis = NULL;
 	int sockflags;
@@ -2036,6 +2110,7 @@ relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
 		pSrv->pEngine->dbgprint((char*)"END SLEEP\n");
 		ABORT_FINALIZE(RELP_RET_ACCEPT_ERR);
 	}
+	relpTcpSetCloexec(pEngine, iNewSock);
 
 	/* construct our object so that we can use it... */
 	CHKRet(relpTcpConstruct(&pThis, pEngine, RELP_SRV_CONN, pSrv));
@@ -2045,7 +2120,7 @@ relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
 		EnableKeepAlive(pThis, pSrv, iNewSock);
 
 	/* TODO: obtain hostname, normalize (callback?), save it */
-	CHKRet(relpTcpSetRemHost(pThis, (struct sockaddr*) &addr));
+	CHKRet(relpTcpSetRemHost(pThis, (struct sockaddr*) &addr, pAddrOut == NULL));
 	pThis->pEngine->dbgprint((char*)"remote host is '%s', ip '%s'\n", pThis->pRemHostName, pThis->pRemHostIP);
 
 	/* set the new socket to non-blocking IO */
@@ -2064,7 +2139,12 @@ relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
 
 	pThis->sock = iNewSock;
 	iNewSock = -1; /* ownership transferred to pThis */
-	CHKRet(relpTcpAcceptConnReqInitTLS(pThis, pSrv));
+	if(pAddrOut == NULL) {
+		CHKRet(relpTcpAcceptConnReqInitTLS(pThis, pSrv));
+	} else {
+		memcpy(pAddrOut, &addr, sizeof(addr));
+		*pAddrLen = addrlen;
+	}
 
 	*ppThis = pThis;
 
@@ -2077,6 +2157,30 @@ finalize_it:
 	}
 
 	LEAVE_RELPFUNC;
+}
+
+relpRetVal
+relpTcpAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv)
+{
+	return relpTcpDoAcceptConnReq(ppThis, sock, pSrv, NULL, NULL);
+}
+
+/* accept a connection, but defer the reverse lookup and the TLS setup, see
+ * relpTcpDoAcceptConnReq().
+ */
+relpRetVal
+relpTcpAcceptConnReqDeferred(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv,
+	struct sockaddr_storage *const pAddr, socklen_t *const pAddrLen)
+{
+	assert(pAddr != NULL && pAddrLen != NULL);
+	return relpTcpDoAcceptConnReq(ppThis, sock, pSrv, pAddr, pAddrLen);
+}
+
+/* complete a deferred accept: start TLS if it is enabled */
+relpRetVal
+relpTcpAcceptConnReqFinish(relpTcp_t *const pThis, relpSrv_t *const pSrv)
+{
+	return relpTcpAcceptConnReqInitTLS(pThis, pSrv);
 }
 
 #if defined(HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION) || defined(ENABLE_TLS_OPENSSL)
@@ -2586,7 +2690,7 @@ relpTcpLstnInitTLS_gtls(relpTcp_t *const pThis)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpLstnInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -2595,6 +2699,7 @@ relpTcpLstnInitTLS_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 #endif /* defined(ENABLE_TLS)*/
 
 
+#if defined(WITH_TLS)
 /* add a wildcard entry to this permitted peer. Entries are always
  * added at the tail of the list. pszStr and lenStr identify the wildcard
  * entry to be added. Note that the string is NOT \0 terminated, so
@@ -2678,6 +2783,8 @@ finalize_it:
 	}
 	LEAVE_RELPFUNC;
 }
+
+#endif /* #if defined(WITH_TLS) */
 
 #if  defined(WITH_TLS)
 /* Compile a wildcard - must not yet be compiled */
@@ -2798,6 +2905,7 @@ relpTcpLstnInit(relpTcp_t *const pThis, unsigned char *pLstnPort, unsigned char 
 				 */
 			continue;
 		}
+		relpTcpSetCloexec(pThis->pEngine, *s);
 
 #ifdef IPV6_V6ONLY
 		if (r->ai_family == AF_INET6) {
@@ -3117,10 +3225,10 @@ relpTcpSend_ossl(relpTcp_t *const pThis, relpOctet_t *const pBuf, ssize_t *const
 		const int err = SSL_get_error(pThis->ssl, written);
 		if(	err == SSL_ERROR_ZERO_RETURN ) {
 			pThis->pEngine->dbgprint((char*)"relpTcpSend_ossl: SSL_ERROR_ZERO_RETURN received, "
-				"retry next time\n");
-			pThis->rtryOp = relpTCP_RETRY_send;
-			pThis->rtryOsslErr = err; /* Store SSL ErrorCode into */
-			written = 0;
+				"peer closed the TLS connection\n");
+			pThis->rtryOp = relpTCP_RETRY_none;
+			pThis->rtryOsslErr = SSL_ERROR_NONE;
+			ABORT_FINALIZE(RELP_RET_IO_ERR);
 		} else if(err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
 			/* Check for SSL Shutdown: simply abort then (is this right???) */
 			if(SSL_get_shutdown(pThis->ssl) == SSL_RECEIVED_SHUTDOWN) {
@@ -3371,7 +3479,7 @@ finalize_it:
 }
 RELP_DIAG_ALLOW_INT_TO_PTR_END
 
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpConnectTLSInit_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -3385,12 +3493,46 @@ relpTcpConnectTLSInit_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
  * abstracts TLS calls between various libs (no tls/gtls/ossl).
  */
 
+#if defined(WITH_TLS)
+/* A permitted-peer list means that only the listed peers may connect
+ * (see relpSrvAddPermittedPeer()). With the default auth mode "none"
+ * the list used to be ignored and anonymous TLS was used, so any peer
+ * was accepted. Make the list effective: without an explicit auth mode,
+ * check the peer certificate against the list by fingerprint, as the
+ * GnuTLS listener with an own certificate already did. A listener
+ * without an own certificate cannot request client certificates, so
+ * such a configuration is rejected instead of silently running open.
+ * bIsListener is 1 for the listening socket, 0 for a client.
+ */
+static relpRetVal LIBRELP_ATTR_NONNULL()
+relpTcpEnforcePermittedPeers(relpTcp_t *const pThis, const int bIsListener)
+{
+	ENTER_RELPFUNC;
+	if(pThis->permittedPeers.nmemb == 0 || pThis->authmode != eRelpAuthMode_None)
+		FINALIZE;
+
+	if(bIsListener && pThis->ownCertFile == NULL) {
+		callOnErr(pThis, (char*)"permitted peers are configured, but the listener has "
+			"no own certificate, so peers cannot be authenticated; configure "
+			"a certificate or remove the permitted peers", RELP_RET_ERR_TLS_SETUP);
+		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
+	}
+	pThis->pEngine->dbgprint((char*)"librelp: permitted peers set without auth mode, "
+		"using fingerprint auth mode\n");
+	pThis->authmode = eRelpAuthMode_Fingerprint;
+
+finalize_it:
+	LEAVE_RELPFUNC;
+}
+#endif /* #if defined(WITH_TLS) */
+
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpConnectTLSInit(NOTLS_UNUSED relpTcp_t *const pThis)
 {
 	ENTER_RELPFUNC;
 	#if  defined(WITH_TLS)
 	if(pThis->bEnableTLS) {
+		CHKRet(relpTcpEnforcePermittedPeers(pThis, 0));
 		// Only DEBUG this if TLS enabled!
 		pThis->pEngine->dbgprint((char*)"relpTcpConnectTLSInit: lib: %d\n", pThis->pEngine->tls_lib);
 		if(pThis->pEngine->tls_lib == 0) {
@@ -3442,19 +3584,19 @@ finalize_it:
 	LEAVE_RELPFUNC;
 }
 
+#if defined(WITH_TLS)
 static relpRetVal LIBRELP_ATTR_NONNULL()
-relpTcpTLSSetPrio(NOTLS_UNUSED relpTcp_t *const pThis)
+relpTcpTLSSetPrio(relpTcp_t *const pThis)
 {
 	ENTER_RELPFUNC;
-	#if  defined(WITH_TLS)
 	if(pThis->pEngine->tls_lib == 0) {
 		iRet = relpTcpTLSSetPrio_gtls(pThis);
 	} else {
 		iRet = relpTcpTLSSetPrio_ossl(pThis);
 	}
-	#endif /* #ifdef  WITH_TLS*/
 	LEAVE_RELPFUNC;
 }
+#endif /* #if defined(WITH_TLS) */
 
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpLstnInitTLS(NOTLS_UNUSED relpTcp_t *const pThis)
@@ -3462,12 +3604,14 @@ relpTcpLstnInitTLS(NOTLS_UNUSED relpTcp_t *const pThis)
 	ENTER_RELPFUNC;
 	#if  defined(WITH_TLS)
 	if(pThis->bEnableTLS) {
+		CHKRet(relpTcpEnforcePermittedPeers(pThis, 1));
 		if(pThis->pEngine->tls_lib == 0) {
 			iRet = relpTcpLstnInitTLS_gtls(pThis);
 		} else {
 			iRet = relpTcpLstnInitTLS_ossl(pThis);
 		}
 	}
+finalize_it:
 	#endif /* #ifdef  WITH_TLS*/
 	LEAVE_RELPFUNC;
 
@@ -3586,6 +3730,7 @@ relpTcpConnect(relpTcp_t *const pThis,
 	if((pThis->sock = socket(destination->ai_family, destination->ai_socktype, destination->ai_protocol)) == -1) {
 		ABORT_FINALIZE(RELP_RET_IO_ERR);
 	}
+	relpTcpSetCloexec(pThis->pEngine, pThis->sock);
 	bindError = relpSourceBindApply(binding, pThis->sock, destination->ai_family);
 	if(bindError != 0) {
 		char errStr[1200];
@@ -3644,7 +3789,7 @@ relpTcpGetRtryDirection_gtls(relpTcp_t *const pThis)
 {
 	return gnutls_record_get_direction(pThis->session);
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpGetRtryDirection_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {
@@ -3675,7 +3820,7 @@ relpTcpRtryHandshake_gtls(relpTcp_t *const pThis)
 finalize_it:
 	LEAVE_RELPFUNC;
 }
-#else /* #ifdef ENABLE_TLS */
+#elif defined(WITH_TLS) /* #ifdef ENABLE_TLS */
 static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpRtryHandshake_gtls(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis)
 {

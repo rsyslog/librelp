@@ -7,6 +7,10 @@ check_PROGRAMS+=plain_send_sigpipe
 plain_send_sigpipe_SOURCES=plain-send-sigpipe.c
 plain_send_sigpipe_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
 plain_send_sigpipe_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+check_PROGRAMS+=txnr_wrap
+txnr_wrap_SOURCES=txnr-wrap.c
+txnr_wrap_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+txnr_wrap_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 if OS_SOLARIS_WRAP
 else
 # Observe connection settings using the linker's wrap option.
@@ -16,6 +20,13 @@ client_source_reconnect_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LI
 client_source_reconnect_LDFLAGS=-Wl,--wrap=relpSessConnect -Wl,--wrap=relpSessTryReestablish -Wl,--wrap=getaddrinfo -Wl,--wrap=bind
 client_source_reconnect_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 SOURCE_BIND_TESTS=client-source-reconnect.sh
+# A slow reverse lookup must not block the event loop (wraps getnameinfo).
+check_PROGRAMS+=rdns_nonblocking
+rdns_nonblocking_SOURCES=rdns-nonblocking.c
+rdns_nonblocking_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+rdns_nonblocking_LDFLAGS=-Wl,--wrap=getnameinfo
+rdns_nonblocking_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+RDNS_TESTS=rdns-nonblocking.sh
 endif
 endif
 
@@ -98,13 +109,15 @@ TLS_TESTS=  \
 	tls-certvalid-untrusted.sh \
 	tls-basic-certvalid-mixed.sh \
 	tls-client-auth-no-cert.sh \
+	tls-permitted-peer-no-authmode.sh \
 	tls-receiver-abort.sh \
 	tls-missing-param-sender.sh \
 	tls-missing-param-receiver.sh
 GNUTLS_TESTS=tls-gnutls-sha256-fingerprint.sh
 TLS_VALGRIND_TESTS= \
 	tls-basic-vg.sh \
-	tls-ossl-connect-failure-vg.sh
+	tls-ossl-connect-failure-vg.sh \
+	tls-ossl-confcmd-leak-vg.sh
 
 # static tests specific to GnuTLS
 GTLS_STATIC_TESTS= \
@@ -140,11 +153,14 @@ TESTS=  selftest_receive_watchdog.sh \
 	send-noconnect.sh \
 	send-dummyserver-no-waitstate-errmsg.sh \
 	receive-emptyconnect.sh \
-	$(SOURCE_BIND_TESTS)
+	$(SOURCE_BIND_TESTS) \
+	$(RDNS_TESTS)
 TESTS+=session-limits.sh
 TESTS+=syslog-callback-failure.sh
+TESTS+=socket-cloexec.sh
 if BUILD_STATIC
 TESTS+=plain-send-sigpipe.sh
+TESTS+=txnr-wrap.sh
 endif
 if !ENABLE_TLS_GENERIC
 check_PROGRAMS+=tls-request-no-tls
@@ -222,10 +238,12 @@ EXTRA_DIST=$(TESTS) \
 	tls-ossl-fd-reuse.c \
 	tls-ossl-retry-state.c \
 	tcp-accept-fd-reuse.c \
+	rdns-nonblocking.c \
 	tls-gtls-lifecycle.c \
 	gnutls-fingerprint-policy.c \
 	gnutls-fingerprint-policy.sh \
 	permitted-peer-lifetime.c \
+	txnr-wrap.c \
 	tls-openssl-retry-state.sh \
 	tls-openssl-retry-state.c \
 	tls-request-no-tls.c \

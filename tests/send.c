@@ -455,6 +455,16 @@ int main(int argc, char *argv[]) {
 			if (permittedPeer != NULL) {
 				TRY(relpCltAddPermittedPeer(pRelpClt, permittedPeer));
 			}
+		} else if(permittedPeer != NULL) {
+			/* permitted peer without auth mode: the library must not
+			 * silently ignore the peer list (tls-permitted-peer-no-authmode.sh) */
+			if(caCertFile != NULL)
+				TRY(relpCltSetCACert(pRelpClt, caCertFile));
+			if(myCertFile != NULL)
+				TRY(relpCltSetOwnCert(pRelpClt, myCertFile));
+			if(myPrivKeyFile != NULL)
+				TRY(relpCltSetPrivKey(pRelpClt, myPrivKeyFile));
+			TRY(relpCltAddPermittedPeer(pRelpClt, permittedPeer));
 		}
 		printf("send: Init TLS Parameters DONE\n");
 	}
