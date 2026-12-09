@@ -35,3 +35,6 @@ RELP_RET_NOT_FOUND for an absent family, RELP_RET_INVALID_PORT for multiple
 distinct matching ports, RELP_RET_INVALID_PARAM for invalid arguments or
 a call outside the setup phase, and RELP_RET_IO_ERR for a socket query
 failure.
+
+Contributing: read AGENTS.md before opening a pull request; it applies to
+human and AI contributors alike. Security issues: see SECURITY.md.
