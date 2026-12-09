@@ -38,6 +38,30 @@
 #include "offers.h"
 #include "dbllinklist.h"
 
+PART_OF_API
+relpRetVal
+relpSessGetPeerInfo(const relpSess_t *const pSess,
+		   const char **const peerIP, const char **const peerPort, int *const established)
+{
+	if(peerIP != NULL)
+		*peerIP = NULL;
+	if(peerPort != NULL)
+		*peerPort = NULL;
+	if(established != NULL)
+		*established = 0;
+	if(pSess == NULL || peerIP == NULL || peerPort == NULL || established == NULL
+	   || pSess->pSrv == NULL || pSess->pTcp == NULL)
+		return RELP_RET_PARAM_ERROR;
+
+	if(pSess->pTcp->pRemHostIP == NULL || pSess->pTcp->pRemHostPort == NULL)
+		return RELP_RET_ADDR_UNKNOWN;
+
+	*peerIP = (const char *) pSess->pTcp->pRemHostIP;
+	*peerPort = (const char *) pSess->pTcp->pRemHostPort;
+	*established = pSess->bServerConnOpen != 0;
+	return RELP_RET_OK;
+}
+
 /* forward definitions */
 static relpRetVal relpSessCltDoDisconnect(relpSess_t *const pThis);
 static relpRetVal relpSessFixCmdStates(relpSess_t *const pThis);
