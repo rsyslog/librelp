@@ -274,6 +274,18 @@ relpRetVal relpEngineSetOnSessClose(relpEngine_t *pThis,
 relpRetVal relpEngineSetOnSessOpenFail(relpEngine_t *pThis,
 				void (*pCB)(void*pUsr, const relpSess_t *pSess, relpRetVal reason) );
 
+/**
+ * Read the numeric peer address and port and whether this server-side
+ * session successfully completed the RELP open handshake.
+ *
+ * Call only during a session lifecycle callback. The returned strings are
+ * owned by librelp, must not be modified, and are valid only until the
+ * callback returns. All output pointers are required. On error, any
+ * provided outputs are reset to NULL, NULL, and 0, respectively.
+ */
+relpRetVal relpSessGetPeerInfo(const relpSess_t *pSess,
+			     const char **peerIP, const char **peerPort, int *established);
+
 /* exposed server property set functions */
 relpRetVal relpSrvSetLstnPort(relpSrv_t *pThis, unsigned char *pLstnPort);
 relpRetVal relpSrvSetLstnAddr(relpSrv_t *pThis, unsigned char *pLstnAddr);

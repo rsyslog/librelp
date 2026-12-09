@@ -226,7 +226,21 @@ onAuthErr(LIBRELP_ATTR_UNUSED void *pUsr, char *authinfo,
 }
 
 static void
-onSessOpen(void *pUsr, LIBRELP_ATTR_UNUSED const relpSess_t *pSess)
+logSessionPeer(const char *event, const relpSess_t *pSess)
+{
+	const char *peerIP;
+	const char *peerPort;
+	int established;
+	if(relpSessGetPeerInfo(pSess, &peerIP, &peerPort, &established) != RELP_RET_OK) {
+		fprintf(sessFile, "receive: %s session peer unavailable\n", event);
+	} else {
+		fprintf(sessFile, "receive: %s session peer=%s port=%s established=%d\n",
+			event, peerIP, peerPort, established);
+	}
+}
+
+static void
+onSessOpen(void *pUsr, const relpSess_t *pSess)
 {
 	if(sessFile == NULL) {
 		return;
@@ -236,11 +250,12 @@ onSessOpen(void *pUsr, LIBRELP_ATTR_UNUSED const relpSess_t *pSess)
 	} else {
 		fprintf(sessFile, "receive: session opened\n");
 	}
+	logSessionPeer("opened", pSess);
 	fflush(sessFile);
 }
 
 static void
-onSessClose(void *pUsr, LIBRELP_ATTR_UNUSED const relpSess_t *pSess, relpRetVal reason)
+onSessClose(void *pUsr, const relpSess_t *pSess, relpRetVal reason)
 {
 	if(sessFile == NULL) {
 		return;
@@ -250,6 +265,7 @@ onSessClose(void *pUsr, LIBRELP_ATTR_UNUSED const relpSess_t *pSess, relpRetVal 
 	} else {
 		fprintf(sessFile, "receive: session closed reason=%d\n", reason);
 	}
+	logSessionPeer("closed", pSess);
 	fflush(sessFile);
 }
 
