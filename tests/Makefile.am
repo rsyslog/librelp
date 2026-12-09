@@ -27,6 +27,13 @@ rdns_nonblocking_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(r
 rdns_nonblocking_LDFLAGS=-Wl,--wrap=getnameinfo
 rdns_nonblocking_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 RDNS_TESTS=rdns-nonblocking.sh
+# A reverse name with control characters must not be used (wraps getnameinfo).
+check_PROGRAMS+=rdns_ctlchars
+rdns_ctlchars_SOURCES=rdns-ctlchars.c
+rdns_ctlchars_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+rdns_ctlchars_LDFLAGS=-Wl,--wrap=getnameinfo
+rdns_ctlchars_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+RDNS_TESTS+=rdns-ctlchars.sh
 endif
 endif
 
@@ -239,6 +246,7 @@ EXTRA_DIST=$(TESTS) \
 	tls-ossl-retry-state.c \
 	tcp-accept-fd-reuse.c \
 	rdns-nonblocking.c \
+	rdns-ctlchars.c \
 	tls-gtls-lifecycle.c \
 	gnutls-fingerprint-policy.c \
 	gnutls-fingerprint-policy.sh \
