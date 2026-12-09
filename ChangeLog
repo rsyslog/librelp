@@ -1,4 +1,24 @@
 ----------------------------------------------------------------------
+Version 2.0.1 - unreleased
+Changes:
+- tcp: reverse names with control characters are no longer used as host
+  name (#368)
+  A name from the reverse lookup that contains a C0 control character
+  or DEL is treated like a failed lookup: the numeric address is used.
+  glibc DNS resolvers already refuse such names, but /etc/hosts, NSS
+  modules and other resolvers (e.g. musl) returned them unchanged, so
+  the bytes reached the application (rsyslog: fromhost) and log files.
+  Ordinary names are unchanged.
+- build: libtool version-info is now 6:1:6 (#366)
+  2.0.0 was released with 6:0:6, the same value as 1.15.0, so both
+  install librelp.so.0.6.0. The exported interface is unchanged, so the
+  soname stays librelp.so.0 and no recompilation is needed; 2.0.1 will
+  install librelp.so.0.6.1.
+- CI: a release tag builds the source tarball with make distcheck and
+  attaches it with its SHA-256 file to the GitHub release; the release
+  text is taken from this ChangeLog (#367)
+
+----------------------------------------------------------------------
 Version 2.0.0 - 2026-12-08
 librelp 2.0 requires current TLS libraries; code for old OpenSSL and
 GnuTLS versions has been removed. It also fixes three security issues
