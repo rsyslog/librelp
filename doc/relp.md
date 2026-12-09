@@ -21,12 +21,20 @@ state diagrams below, C stand for client and S for server.
 Relp employs a command-response model, that is the client issues commands to
 which the server responds. To facilitate full-duplex communication, multiple
 commands can be issued at the same time, thus multiple responses may be
-outstanding at a given time. The server may reply in any order. To conserve
-resources, the number of outstanding commands is limited by a window. Each
-command is assigned a (relative) unique, monotonically increasing ID (called
-the "transaction number" or txnr for short. Each response must include that
-ID. Responses must be sent by the server in the exact same order as commands
-where received.
+outstanding at a given time. To conserve resources, the number of
+outstanding commands is limited by a window. Each command is assigned a
+(relative) unique, monotonically increasing ID (called the "transaction
+number" or txnr for short). Each response must include that ID.
+
+Responses MUST be sent by the server in the exact same order as the commands
+were received. The server does not need to wait for the client before
+answering the next command, so several commands may be in flight, but it
+never answers a later command before an earlier one. A client SHOULD
+nevertheless match each response to its command by the txnr and not by its
+position in the stream. librelp behaves this way on both sides: its server
+processes the commands of a session one after the other and queues each
+response before it reads the next command; its client looks up every
+response in its list of unacknowledged commands by txnr.
 
 There is one potential issue with this communications model: In it, the server
 is able to respond to the client only in form or a response package. It is not
@@ -207,13 +215,38 @@ in use.
 
 ABNF for offer strings
 
-    OFFER = LF FEATURENAME ["=" VALUE *("," VALUE)]
-    FEATURENAME = *32OCTET
-    VALUE = *255OCTET
+    OFFERLIST = OFFER *(LF OFFER)
+    OFFER = FEATURENAME "=" [VALUE *("," VALUE)]
+    FEATURENAME = *32OCTET ; must not contain "=" or LF
+    VALUE = *255OCTET ; must not contain "," or LF
 
     Currently defined values:
     FEATURENAME VALUE
     relp_version 1 (this specification)
+
+LF separates offers; there is no LF before the first offer and none after the
+last one. In the "open" command, the OFFERLIST is the whole data part of the
+frame. In the "rsp" to "open", it is the DATA part that follows the LF after
+the status line (see "rsp" above). The LF that ends the frame is the frame
+TRAILER, not part of the OFFERLIST.
+
+For example, librelp 2.0.0 sends this "open" frame (shown with "\n" for LF):
+
+    1 open 85 relp_version=0\nrelp_software=librelp,2.0.0,http://librelp.adiscon.com\ncommands=syslog\n
+
+and a librelp server answers it with:
+
+    1 rsp 92 200 OK\nrelp_version=0\nrelp_software=librelp,2.0.0,http://librelp.adiscon.com\ncommands=syslog\n
+
+The "=" is required, also for an offer without values (for example
+"commands=" when no optional command is offered). librelp always sends it,
+and its parser reads everything up to the next "=" as the feature name, so
+an offer without "=" would swallow the LF and the offer that follows. The
+librelp parser also accepts a single LF after the last offer.
+
+Note that librelp announces "relp_version=0", although the "relp_version"
+section below calls version 0 experimental. The examples show the frames
+exactly as librelp sends them.
 
 #### relp_version
 
