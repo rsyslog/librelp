@@ -1303,8 +1303,10 @@ relpTcpAcceptConnReqInitTLS_gtls(relpTcp_t *const pThis, relpSrv_t *const pSrv)
 		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
 	}
 
-	if(pSrv->pTcp->pristring != NULL)
-		pThis->pristring = strdup(pSrv->pTcp->pristring);
+	if(pSrv->pTcp->pristring != NULL) {
+		if((pThis->pristring = strdup(pSrv->pTcp->pristring)) == NULL)
+			ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+	}
 	pThis->authmode = pSrv->pTcp->authmode;
 	pThis->pUsr = pSrv->pUsr;
 	CHKRet(relpTcpTLSSetPrio(pThis));
@@ -1768,6 +1770,7 @@ relpTcpAcceptConnReqInitTLS_ossl(relpTcp_t *const pThis, relpSrv_t *const pSrv)
 
 	if(!(pThis->ssl = SSL_new(pSrv->pTcp->ctx))) {
 		relpTcpLastSSLErrorMsg(0, pThis, "relpTcpAcceptConnReqInitTLS_ossl");
+		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
 	}
 
 	// Set SSL_MODE_AUTO_RETRY to SSL obj
@@ -1776,8 +1779,14 @@ relpTcpAcceptConnReqInitTLS_ossl(relpTcp_t *const pThis, relpSrv_t *const pSrv)
 	// Copy Properties from Server TCP obj over
 	pThis->authmode = pSrv->pTcp->authmode;
 	pThis->pUsr = pSrv->pUsr;
-	pThis->pristring = (pSrv->pTcp->pristring != NULL ? strdup(pSrv->pTcp->pristring) : NULL);
-	pThis->tlsConfigCmd = (pSrv->pTcp->tlsConfigCmd != NULL ? strdup(pSrv->pTcp->tlsConfigCmd) : NULL);
+	if(pSrv->pTcp->pristring != NULL) {
+		if((pThis->pristring = strdup(pSrv->pTcp->pristring)) == NULL)
+			ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+	}
+	if(pSrv->pTcp->tlsConfigCmd != NULL) {
+		if((pThis->tlsConfigCmd = strdup(pSrv->pTcp->tlsConfigCmd)) == NULL)
+			ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+	}
 
 	if(!isAnonAuth(pThis->pSrv->pTcp)) {
 		CHKRet(relpTcpSslInitCerts(pThis, pThis->pSrv->ownCertFile, pThis->pSrv->privKey));
