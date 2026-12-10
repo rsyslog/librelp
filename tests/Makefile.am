@@ -235,9 +235,11 @@ EXTRA_DIST=$(TESTS) \
 	dummyclient.py \
 	dummyserver.py \
 	invalid-open.py \
+	double-open.py \
 	session-limits.py \
 	client-source-reconnect.sh \
 	session-callbacks.sh \
+	double-open.sh \
 	test-framework.sh \
 	known_issues.supp \
 	receive.c \
