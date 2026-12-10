@@ -3026,6 +3026,7 @@ relpTcpRcv_gtls(relpTcp_t *const pThis, relpOctet_t *const pRcvBuf, ssize_t *con
 
 	lenRcvd = gnutls_record_recv(pThis->session, pRcvBuf, *pLenBuf);
 	if(lenRcvd > 0) {
+		pThis->rtryOp = relpTCP_RETRY_none;
 		*pLenBuf = lenRcvd;
 		pThis->pEngine->dbgprint((char*)"relpTcpRcv_gtls: gnutls_record_recv SUCCESS len %d\n", lenRcvd);
 	} else {
