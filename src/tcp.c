@@ -1341,6 +1341,8 @@ relpTcpAcceptConnReqInitTLS_gtls(relpTcp_t *const pThis, relpSrv_t *const pSrv)
 	pThis->bTLSActive = 1;
 
 finalize_it:
+	if(iRet != RELP_RET_OK)
+		pThis->bTLSActive = 0;
 	LEAVE_RELPFUNC;
 }
 RELP_DIAG_ALLOW_INT_TO_PTR_END
@@ -1834,6 +1836,7 @@ finalize_it:
 			SSL_free(pThis->ssl);
 			pThis->ssl = NULL;
 		}
+		pThis->bTLSActive = 0;
 	}
 
 	LEAVE_RELPFUNC;
@@ -3099,6 +3102,24 @@ relpTcpRcv_ossl(LIBRELP_ATTR_UNUSED relpTcp_t *const pThis, LIBRELP_ATTR_UNUSED 
 }
 #endif  /* defined(ENABLE_TLS_OPENSSL) */
 
+/* A TLS transport whose library object is gone (for example after a
+ * failed handshake) must not be used: report an I/O error instead.
+ */
+static int
+relpTcpTLSObjAvailable(const relpTcp_t *const pThis)
+{
+#if defined(ENABLE_TLS)
+	if(pThis->pEngine->tls_lib == 0)
+		return pThis->session != NULL;
+#endif
+#if defined(ENABLE_TLS_OPENSSL)
+	if(pThis->pEngine->tls_lib != 0)
+		return pThis->ssl != NULL;
+#endif
+	(void) pThis;
+	return 0;
+}
+
 /* receive data from a tcp socket
  * The lenBuf parameter must contain the max buffer size on entry and contains
  * the number of octets read (or -1 in case of error) on exit. This function
@@ -3116,6 +3137,10 @@ relpTcpRcv(relpTcp_t *const pThis, relpOctet_t *const pRcvBuf, ssize_t *const pL
 	RELPOBJ_assert(pThis, Tcp);
 
 	if(pThis->bEnableTLS) {
+		if(!relpTcpTLSObjAvailable(pThis)) {
+			*pLenBuf = -1;
+			ABORT_FINALIZE(RELP_RET_IO_ERR);
+		}
 		if(pThis->pEngine->tls_lib == 0) {
 			relpTcpRcv_gtls(pThis, pRcvBuf, pLenBuf);
 		} else {
@@ -3148,6 +3173,7 @@ relpTcpRcv(relpTcp_t *const pThis, relpOctet_t *const pRcvBuf, ssize_t *const pL
 		}
 	}
 
+finalize_it:
 	pThis->pEngine->dbgprint((char*)"relpTcpRcv return. relptcp [%p], iRet %d, max %d, lenRcvd %d, pLenBuf %zd\n",
 		(void *) pThis, iRet, RELP_RCV_BUF_SIZE, lenRcvd, *pLenBuf);
 	LEAVE_RELPFUNC;
@@ -3336,6 +3362,8 @@ relpTcpSend(relpTcp_t *const pThis, relpOctet_t *const pBuf, ssize_t *const pLen
 	RELPOBJ_assert(pThis, Tcp);
 
 	if(pThis->bEnableTLS) {
+		if(!relpTcpTLSObjAvailable(pThis))
+			ABORT_FINALIZE(RELP_RET_IO_ERR);
 		if(pThis->pEngine->tls_lib == 0) {
 			CHKRet(relpTcpSend_gtls(pThis, pBuf, pLenBuf));
 		} else {
