@@ -1391,6 +1391,17 @@ relpTcpInitTLS(relpTcp_t *const pThis)
 	/* Set CTX Options */
 	SSL_CTX_set_options(pThis->ctx, SSL_OP_NO_SSLv2);		/* Disable insecure SSLv2 Protocol */
 	SSL_CTX_set_options(pThis->ctx, SSL_OP_NO_SSLv3);		/* Disable insecure SSLv3 Protocol */
+	/* TLS 1.0 and 1.1 are deprecated (RFC 8996). A tlsConfigCmd such as
+	 * "MinProtocol=TLSv1" is applied later and can still lower this.
+	 */
+	if(SSL_CTX_set_min_proto_version(pThis->ctx, TLS1_2_VERSION) != 1) {
+		relpTcpLastSSLErrorMsg(0, pThis, "relpTcpInitTLS");
+		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
+	}
+#ifdef SSL_OP_NO_RENEGOTIATION
+	/* RELP never renegotiates; refuse peer-initiated renegotiation */
+	SSL_CTX_set_options(pThis->ctx, SSL_OP_NO_RENEGOTIATION);
+#endif
 	SSL_CTX_sess_set_cache_size(pThis->ctx,1024);			/* TODO: make configurable? */
 
 	/* No SSL_CTX_set_ecdh_auto(): automatic ECDH curve selection is
