@@ -25,6 +25,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <pthread.h>
+#include <signal.h>
 #include "relp.h"
 #include "relpsrv.h"
 #include "relpclt.h"
@@ -388,6 +389,8 @@ static relpRetVal
 relpEngineRdnsStart(relpEngine_t *const pThis)
 {
 	struct relpRdns_s *pRdns = NULL;
+	sigset_t allSigs, oldSigs;
+	int bSigsBlocked;
 	int i;
 	ENTER_RELPFUNC;
 
@@ -412,6 +415,12 @@ relpEngineRdnsStart(relpEngine_t *const pThis)
 		ABORT_FINALIZE(RELP_RET_IO_ERR);
 #	endif
 
+	/* Workers inherit the creating thread's signal mask. Block all signals
+	 * while they are created so that application signal handlers never run
+	 * in library threads; the creating thread's mask is restored below.
+	 */
+	sigfillset(&allSigs);
+	bSigsBlocked = (pthread_sigmask(SIG_SETMASK, &allSigs, &oldSigs) == 0);
 	pthread_mutex_lock(&pRdns->mut);
 	for(i = 0 ; i < RDNS_NUM_WORKERS ; ++i) {
 		if(pthread_create(&pRdns->tids[i], NULL, rdnsWorker, pRdns) != 0)
@@ -420,6 +429,8 @@ relpEngineRdnsStart(relpEngine_t *const pThis)
 		++pRdns->nThreads;
 	}
 	pthread_mutex_unlock(&pRdns->mut);
+	if(bSigsBlocked)
+		pthread_sigmask(SIG_SETMASK, &oldSigs, NULL);
 	if(i == 0)
 		ABORT_FINALIZE(RELP_RET_ERR_INTERNAL);
 
