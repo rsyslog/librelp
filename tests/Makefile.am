@@ -44,6 +44,10 @@ check_PROGRAMS+=tls_ossl_fd_reuse
 tls_ossl_fd_reuse_SOURCES=tls-ossl-fd-reuse.c
 tls_ossl_fd_reuse_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
 tls_ossl_fd_reuse_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+check_PROGRAMS+=tls_ossl_send_sigpipe
+tls_ossl_send_sigpipe_SOURCES=tls-ossl-send-sigpipe.c
+tls_ossl_send_sigpipe_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+tls_ossl_send_sigpipe_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 if OS_SOLARIS_WRAP
 else
 check_PROGRAMS+=tls_ossl_retry_state
@@ -141,7 +145,8 @@ OSSL_TESTS= \
 	tls-wrong-signedcert.sh \
 	tls-ossl-client-untrusted-server.sh
 OSSL_STATIC_TESTS= \
-	tls-ossl-fd-reuse.sh
+	tls-ossl-fd-reuse.sh \
+	tls-ossl-send-sigpipe.sh
 OSSL_WRAP_STATIC_TESTS= \
 	tls-ossl-retry-state.sh
 # reenable tests when stable
@@ -243,6 +248,7 @@ EXTRA_DIST=$(TESTS) \
 	receive.c \
 	send.c \
 	tls-ossl-fd-reuse.c \
+	tls-ossl-send-sigpipe.c \
 	tls-ossl-retry-state.c \
 	tcp-accept-fd-reuse.c \
 	rdns-nonblocking.c \
