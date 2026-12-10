@@ -365,6 +365,7 @@ relpOffersConstructFromFrame(relpOffers_t **ppOffers, relpFrame_t *pFrame)
 	unsigned char c;
 	size_t iName;
 	size_t iVal;
+	size_t nOffers = 0;
 	size_t nValues;
 	unsigned char szFeatNam[RELP_MAX_OFFER_FEATURENAME+1];
 	unsigned char szFeatVal[RELP_MAX_OFFER_FEATUREVALUE+1];
@@ -381,11 +382,15 @@ relpOffersConstructFromFrame(relpOffers_t **ppOffers, relpFrame_t *pFrame)
 	while(localRet == RELP_RET_OK) {
 		/* command name */
 		iName = 0;
-		while(iName < RELP_MAX_OFFER_FEATURENAME && c != '=' && localRet == RELP_RET_OK) {
+		while(c != '=' && localRet == RELP_RET_OK) {
+			if(iName >= RELP_MAX_OFFER_FEATURENAME)
+				ABORT_FINALIZE(RELP_RET_INVALID_OFFER);
 			szFeatNam[iName++] = c;
 			localRet = relpFrameGetNextC(pFrame, &c);
 		}
 		szFeatNam[iName] = '\0'; /* space is reserved for this! */
+		if(++nOffers > RELP_MAX_OFFERS)
+			ABORT_FINALIZE(RELP_RET_INVALID_OFFER);
 		CHKRet(relpOfferAdd(&pOffer, szFeatNam, pOffers));
 
 		/* and now process the values (if any) */
@@ -393,8 +398,9 @@ relpOffersConstructFromFrame(relpOffers_t **ppOffers, relpFrame_t *pFrame)
 		while(localRet == RELP_RET_OK && c != '\n') {
 			localRet = relpFrameGetNextC(pFrame, &c); /* eat the "=" or "," */
 			iVal = 0;
-			while(   iVal < RELP_MAX_OFFER_FEATUREVALUE && localRet == RELP_RET_OK
-			      && c != ',' && c != '\n' ) {
+			while(localRet == RELP_RET_OK && c != ',' && c != '\n') {
+				if(iVal >= RELP_MAX_OFFER_FEATUREVALUE)
+					ABORT_FINALIZE(RELP_RET_INVALID_OFFER);
 				szFeatVal[iVal++] = c;
 				localRet = relpFrameGetNextC(pFrame, &c);
 			}
