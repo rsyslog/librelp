@@ -140,7 +140,7 @@ relpSendbufSendAll(relpSendbuf_t *pThis, relpSess_t *pSess, int bAddToUnacked)
 	RELPOBJ_assert(pThis, Sendbuf);
 	RELPOBJ_assert(pSess,  Sess);
 
-	clock_gettime(CLOCK_REALTIME, &tTimeout);
+	clock_gettime(RELP_TIMEOUT_CLOCK, &tTimeout);
 	tTimeout.tv_sec += pSess->timeout;
 	lenToWrite = pThis->lenData - pThis->bufPtr;
 	/* we compute the absolute timeout, as we may need to use it multiple
@@ -164,7 +164,7 @@ relpSendbufSendAll(relpSendbuf_t *pThis, relpSess_t *pSess, int bAddToUnacked)
 			lenToWrite = pThis->lenData - pThis->bufPtr;
 		}
 		if(lenToWrite != 0) {
-			clock_gettime(CLOCK_REALTIME, &tCurr);
+			clock_gettime(RELP_TIMEOUT_CLOCK, &tCurr);
 			if(   (tCurr.tv_sec > tTimeout.tv_sec)
 			   || (tCurr.tv_sec == tTimeout.tv_sec && tCurr.tv_nsec >= tTimeout.tv_nsec)) {
 				ABORT_FINALIZE(RELP_RET_IO_ERR);

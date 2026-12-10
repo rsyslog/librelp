@@ -638,7 +638,7 @@ relpSessWaitState(relpSess_t *const pThis, const relpSessState_t stateExpected, 
 	}
 
 	/* ok, looks like we actually need to do a wait... */
-	clock_gettime(CLOCK_REALTIME, &tCurr);
+	clock_gettime(RELP_TIMEOUT_CLOCK, &tCurr);
 	memcpy(&tTimeout, &tCurr, sizeof(struct timespec));
 	tTimeout.tv_sec += timeout;
 
@@ -647,12 +647,15 @@ relpSessWaitState(relpSess_t *const pThis, const relpSessState_t stateExpected, 
 		if(tCurr.tv_sec >= tTimeout.tv_sec) {
 			ABORT_FINALIZE(RELP_RET_TIMED_OUT);
 		}
+		/* wait only for the remaining time, not the full timeout again */
+		const int remainMs = (tTimeout.tv_sec - tCurr.tv_sec) * 1000
+				   + (tTimeout.tv_nsec - tCurr.tv_nsec) / 1000000;
 
 		pfd.fd = sock;
 		pfd.events = POLLIN;
 		pThis->pEngine->dbgprint((char*)"relpSessWaitRsp waiting for data on "
 			"fd %d, timeout %d, state expected %d\n", sock, timeout, stateExpected);
-		nfds = poll(&pfd, 1, timeout*1000);
+		nfds = poll(&pfd, 1, remainMs);
 		if(nfds == -1) {
 			if(errno == EINTR) {
 				pThis->pEngine->dbgprint((char*)"relpSessWaitRsp select interrupted, continue\n");
@@ -674,7 +677,7 @@ relpSessWaitState(relpSess_t *const pThis, const relpSessState_t stateExpected, 
 			FINALIZE;
 		}
 
-		clock_gettime(CLOCK_REALTIME, &tCurr);
+		clock_gettime(RELP_TIMEOUT_CLOCK, &tCurr);
 	}
 
 	finalize_it:

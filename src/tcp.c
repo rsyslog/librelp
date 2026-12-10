@@ -3859,7 +3859,7 @@ relpTcpWaitWriteable(relpTcp_t *const pThis, struct timespec *const tTimeout)
 	struct timespec tCurr; /* current time */
 	struct pollfd pfd;
 
-	clock_gettime(CLOCK_REALTIME, &tCurr);
+	clock_gettime(RELP_TIMEOUT_CLOCK, &tCurr);
 	const int timeout =   (tTimeout->tv_sec - tCurr.tv_sec) * 1000
 			    + (tTimeout->tv_nsec - tCurr.tv_nsec) / 1000000;
 	if(timeout < 0) {
