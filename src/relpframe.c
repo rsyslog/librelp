@@ -205,6 +205,8 @@ relpFrameProcessOctetRcvd(relpFrame_t **const ppThis,
 				pThis->lenData = pThis->lenData * 10 + c - '0';
 				break;
 			}
+			if(pThis->iRcv == 0) /* DATALEN needs at least one digit */
+				ABORT_FINALIZE(RELP_RET_INVALID_FRAME);
 			if(pThis->lenData == 0) {
 				pThis->rcvState = eRelpFrameRcvState_IN_TRAILER;
 				pThis->iRcv = 0;
