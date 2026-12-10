@@ -1254,12 +1254,19 @@ relpTcpTLSSetPrio_ossl(relpTcp_t *const pThis)
 	/* Compute priority string (in simple cases where the user does not care...) */
 	if(pThis->pristring == NULL) {
 		if (pThis->authmode == eRelpAuthMode_None) {
+			/* Without an auth mode the peer is not authenticated: the
+			 * connection is encrypted, but anyone can be on the other end.
+			 * Anonymous suites (aNULL) are needed when no side has a
+			 * certificate. OpenSSL permits them only at security level 0,
+			 * so only HIGH suites are offered to keep 3DES and other
+			 * MEDIUM/LOW suites out.
+			 * NOTE: do never use: +eNULL, it DISABLES encryption!
+			 */
 			#if !defined(LIBRESSL_VERSION_NUMBER)
-			 /* NOTE: do never use: +eNULL, it DISABLES encryption! */
-			strncpy(pristringBuf, "ALL:+COMPLEMENTOFDEFAULT:+ADH:+ECDH:+aNULL@SECLEVEL=0",
+			strncpy(pristringBuf, "HIGH:!eNULL:+aNULL@SECLEVEL=0",
 				sizeof(pristringBuf));
 			#else
-			strncpy(pristringBuf, "ALL:+COMPLEMENTOFDEFAULT:+ADH:+ECDH:+aNULL",
+			strncpy(pristringBuf, "HIGH:!eNULL:+aNULL",
 				sizeof(pristringBuf));
 			#endif
 		} else {
