@@ -885,8 +885,10 @@ relpTcpLookupHostName(const struct sockaddr *const pAddr, const socklen_t addrLe
  * message on as well as a NI_MAXHOST size large character buffer for the FQDN.
  * Please see http://www.hmug.org/man/3/getnameinfo.php (under Caveats)
  * for some explanation of the code found below. If we detect a malicious
- * hostname, we return RELP_RET_MALICIOUS_HNAME and let the caller decide
- * on how to deal with that.
+ * hostname, we return RELP_RET_MALICIOUS_HNAME. The caller,
+ * relpTcpDoAcceptConnReq(), does not continue: it destroys the new
+ * connection object and closes the accepted socket, so the connection is
+ * refused (the deferred lookup path in relp.c does the same).
  * If bResolve is 0, no reverse lookup is done and the numeric address is
  * used as host name; the engine then resolves it later without blocking.
  * rgerhards, 2008-03-31
