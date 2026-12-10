@@ -124,7 +124,8 @@ GNUTLS_TESTS=tls-gnutls-sha256-fingerprint.sh
 TLS_VALGRIND_TESTS= \
 	tls-basic-vg.sh \
 	tls-ossl-connect-failure-vg.sh \
-	tls-ossl-confcmd-leak-vg.sh
+	tls-ossl-confcmd-leak-vg.sh \
+	tls-dualstack-vg.sh
 
 # static tests specific to GnuTLS
 GTLS_STATIC_TESTS= \
