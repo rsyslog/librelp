@@ -324,6 +324,7 @@ int main(int argc, char *argv[]) {
 	int iPeer;
 	char *authMode = NULL;
 	int maxDataSize = 0;
+	int maxDataSizeZero = 0;
 	int oversizeMode = 0;
 	unsigned maxSessions = 0, openTimeout = 0, idleTimeout = 0;
 	int ret = 0;
@@ -412,7 +413,10 @@ int main(int argc, char *argv[]) {
 			break;
 		case 'm': /* message size */
 			maxDataSize = atoi(optarg);
-			if(maxDataSize < 128) {
+			if(maxDataSize == 0 && !strcmp(optarg, "0")) {
+				/* explicit zero is passed on to the library as-is */
+				maxDataSizeZero = 1;
+			} else if(maxDataSize < 128) {
 				printf("maxMessageSize tried to set to %d, "
 					"but cannot be less than 128 - set "
 					"to 128 instead\n", maxDataSize);
@@ -569,7 +573,7 @@ int main(int argc, char *argv[]) {
 	relpSrvSetUsrPtr(pRelpSrv, userdata);
 
 	TRY(relpSrvSetLstnPort(pRelpSrv, port));
-	if(maxDataSize != 0) {
+	if(maxDataSize != 0 || maxDataSizeZero) {
 		TRY(relpSrvSetMaxDataSize(pRelpSrv, maxDataSize));
 	}
 	if(oversizeMode != 0) {
