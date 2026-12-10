@@ -17,6 +17,15 @@ Changes:
 - CI: a release tag builds the source tarball with make distcheck and
   attaches it with its SHA-256 file to the GitHub release; the release
   text is taken from this ChangeLog (#367)
+- doc: RELP specification clarified on response order and offer format
+  (#288, #257)
+  The spec said both that the server may reply in any order and that it
+  must reply in the order the commands were received. It now says that
+  responses are sent in receive order, and that clients should still
+  match them by txnr; this is what librelp does. The offer ABNF put an
+  LF in front of every offer; offers are now described as an LF-separated
+  list without a leading LF, as librelp sends and parses them. The
+  protocol itself is unchanged.
 
 ----------------------------------------------------------------------
 Version 2.0.0 - 2026-12-08
