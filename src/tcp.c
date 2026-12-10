@@ -3131,14 +3131,13 @@ relpTcpRcv(relpTcp_t *const pThis, relpOctet_t *const pRcvBuf, ssize_t *const pL
 			pThis->pEngine->dbgprint((char*)"relpTcpRcv: read 0 bytes, invalidating closed socket\n");
 		} else {
 			// Handle for errno code
-			if(errno == EAGAIN) {
-				// Set mode to Retry
+			if(errno == EAGAIN || errno == EINTR) {
+				// Set mode to Retry (an interrupted call is not an error)
 				pThis->rtryOp = relpTCP_RETRY_recv;
 			} else if(errno == ECONNRESET) {
 				pThis->pEngine->dbgprint((char*)"relpTcpRcv: read failed with errno ECONNRESET!\n");
 #if defined(_AIX)
-			} else if(	errno == 0 ||
-						errno == EINTR) {
+			} else if(errno == 0) {
 				// Check alternative ERRNO codes for AIX 7.x
 				pThis->rtryOp = relpTCP_RETRY_recv;
 #endif
@@ -3360,10 +3359,10 @@ relpTcpSend(relpTcp_t *const pThis, relpOctet_t *const pBuf, ssize_t *const pLen
 		if(written == -1) {
 			switch(errno_save) {
 				case EAGAIN:
+				case EINTR:
 #if defined(_AIX)
 				// AIX Workarround handling other ERRNO codes
 				case 0:
-				case EINTR:
 #endif
 					/* this is fine, just retry... */
 					written = 0;

@@ -7,6 +7,11 @@ check_PROGRAMS+=plain_send_sigpipe
 plain_send_sigpipe_SOURCES=plain-send-sigpipe.c
 plain_send_sigpipe_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
 plain_send_sigpipe_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+check_PROGRAMS+=plain_eintr
+plain_eintr_SOURCES=plain-eintr.c
+plain_eintr_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
+plain_eintr_LDFLAGS=-Wl,--wrap=recv -Wl,--wrap=send
+plain_eintr_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
 check_PROGRAMS+=txnr_wrap
 txnr_wrap_SOURCES=txnr-wrap.c
 txnr_wrap_LDADD=../src/.libs/librelp.a $(GNUTLS_LIBS) $(OPENSSL_LIBS) $(rt_libs) $(socket_libs) $(pthread_libs)
@@ -167,6 +172,7 @@ TESTS+=syslog-callback-failure.sh
 TESTS+=socket-cloexec.sh
 if BUILD_STATIC
 TESTS+=plain-send-sigpipe.sh
+TESTS+=plain-eintr.sh
 TESTS+=txnr-wrap.sh
 endif
 if !ENABLE_TLS_GENERIC
@@ -252,6 +258,8 @@ EXTRA_DIST=$(TESTS) \
 	gnutls-fingerprint-policy.sh \
 	permitted-peer-lifetime.c \
 	txnr-wrap.c \
+	plain-eintr.c \
+	plain-eintr.sh \
 	tls-openssl-retry-state.sh \
 	tls-openssl-retry-state.c \
 	tls-request-no-tls.c \
