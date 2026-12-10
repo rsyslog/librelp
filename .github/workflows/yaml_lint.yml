@@ -30,17 +30,23 @@ jobs:
     runs-on: ${{ github.event.repository.private && !github.event.pull_request.head.repo.fork && (vars.RSYSLOG_CI_LINUX_RUNNER || 'private-runner-unconfigured') || 'ubuntu-latest' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
           fetch-depth: 2
 
       - name: Identify changed YAML files
         id: changed
-        uses: tj-actions/changed-files@v46
-        with:
-          files: |
-            **/*.yml
-            **/*.yaml
+        run: |
+          # the PR merge commit's first parent is the base branch
+          git diff --name-only --diff-filter=d HEAD^1 HEAD -- \
+            '*.yml' '*.yaml' > "$RUNNER_TEMP/changed-yaml.txt"
+          cat "$RUNNER_TEMP/changed-yaml.txt"
+          if [ -s "$RUNNER_TEMP/changed-yaml.txt" ]; then
+            echo "any_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install yamllint
         if: steps.changed.outputs.any_changed == 'true'
@@ -48,10 +54,8 @@ jobs:
 
       - name: Run yamllint
         if: steps.changed.outputs.any_changed == 'true'
-        env:
-          ALL_CHANGED_FILES: ${{ steps.changed.outputs.all_changed_files }}
         run: |
-          yamllint -d relaxed $ALL_CHANGED_FILES
+          xargs -d '\n' yamllint -d relaxed < "$RUNNER_TEMP/changed-yaml.txt"
 
       - name: Skip yamllint, no YAML changes
         if: steps.changed.outputs.any_changed != 'true'
