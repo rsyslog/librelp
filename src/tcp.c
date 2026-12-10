@@ -3466,20 +3466,21 @@ relpTcpConnectTLSInit_gtls(relpTcp_t *const pThis)
 	gnutls_transport_set_ptr(pThis->session, (gnutls_transport_ptr_t) pThis->sock);
 	//gnutls_handshake_set_timeout(pThis->session, GNUTLS_DEFAULT_HANDSHAKE_TIMEOUT);
 
-	/* Perform the TLS handshake */
+	/* Perform the TLS handshake. The socket is blocking here (see
+	 * relpTcpClearNonBlocking() above), so GNUTLS_E_INTERRUPTED and
+	 * GNUTLS_E_AGAIN merely mean a signal interrupted the I/O: simply
+	 * resume the handshake until it completes or fails fatally.
+	 */
 	do {
 		r = gnutls_handshake(pThis->session);
 		pThis->pEngine->dbgprint((char*)"DDDD: gnutls_handshake: %d: %s\n", r, gnutls_strerror(r));
 		if(r == GNUTLS_E_INTERRUPTED || r == GNUTLS_E_AGAIN) {
-			pThis->pEngine->dbgprint((char*)"librelp: gnutls_handshake must be retried\n");
-			pThis->rtryOp = relpTCP_RETRY_handshake;
+			pThis->pEngine->dbgprint((char*)"librelp: gnutls_handshake interrupted, retrying\n");
 		} else if(r != GNUTLS_E_SUCCESS) {
 			chkGnutlsCode(pThis, "TLS handshake failed", RELP_RET_ERR_TLS_SETUP, r);
 			ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
 		}
-	}
-	while(0);
-	//while (r < 0 && gnutls_error_is_fatal(r) == 0);
+	} while(r != GNUTLS_E_SUCCESS);
 
 	/* set the socket to non-blocking IO (we do this on the recv() for non-TLS */
 	if((sockflags = fcntl(pThis->sock, F_GETFL)) != -1) {
