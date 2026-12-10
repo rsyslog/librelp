@@ -359,9 +359,9 @@ relpSessRcvData(relpSess_t *const pThis)
 				(void*)pThis);
 		}
 	} else {
-		/* Terminate buffer and output received data to debug*/
+		/* Terminate buffer; only the length is logged, never the content */
 		rcvBuf[lenBuf] = '\0';
-		pThis->pEngine->dbgprint((char*)"relp session read %d octets, buf '%s'\n", (int) lenBuf, rcvBuf);
+		pThis->pEngine->dbgprint((char*)"relp session read %d octets\n", (int) lenBuf);
 
 		/* we have regular data, which we now can process */
 		for(i = 0 ; i < lenBuf ; ++i) {
@@ -454,7 +454,8 @@ relpSessSrvSendHint(relpSess_t *const pThis, unsigned char *pHint, size_t lenHin
 
 	CHKRet(relpFrameBuildSendbuf(&pSendbuf, 0, pHint, lenHint, pData, lenData, pThis, NULL));
 	/* now send it */
-	pThis->pEngine->dbgprint((char*)"hint-frame to send: '%s'\n", pSendbuf->pData + (9 - pSendbuf->lenTxnr));
+	pThis->pEngine->dbgprint((char*)"hint-frame to send: txnr %d, command '%.*s', frame length %zu\n",
+		(int) pSendbuf->txnr, (int) lenHint, (char*) pHint, pSendbuf->lenData);
 	CHKRet(relpSendbufSend(pSendbuf, pThis->pTcp));
 finalize_it:
 	if(pSendbuf != NULL)
@@ -711,7 +712,8 @@ relpSessRawSendCommand(relpSess_t *const pThis, unsigned char *pCmd, size_t lenC
 	CHKRet(relpFrameBuildSendbuf(&pSendbuf, pThis->txnr, pCmd, lenCmd, pData, lenData, pThis, rspHdlr));
 	pThis->txnr = relpEngineNextTXNR(pThis->txnr);
 	/* now send it */
-	pThis->pEngine->dbgprint((char*)"frame to send: '%s'\n", pSendbuf->pData + (9 - pSendbuf->lenTxnr));
+	pThis->pEngine->dbgprint((char*)"frame to send: txnr %d, command '%.*s', frame length %zu\n",
+		(int) pSendbuf->txnr, (int) lenCmd, (char*) pCmd, pSendbuf->lenData);
 	iRet = relpSendbufSendAll(pSendbuf, pThis, 1);
 
 	if(iRet == RELP_RET_IO_ERR) {
@@ -788,8 +790,8 @@ relpSessTryReestablish(relpSess_t *const pThis, int connectTimeoutSeconds)
 			(void*)pThis, pThis->sessState, pThis->lenUnackedLst);
 	assert(pThis->sessState != eRelpSessState_BROKEN);
 	while(pUnackedEtry != NULL) {
-		pThis->pEngine->dbgprint((char*)"resending frame '%s'\n", pUnackedEtry->pSendbuf->pData + 9
-								   - pUnackedEtry->pSendbuf->lenTxnr);
+		pThis->pEngine->dbgprint((char*)"resending frame with txnr %d, frame length %zu\n",
+			(int) pUnackedEtry->pSendbuf->txnr, pUnackedEtry->pSendbuf->lenData);
 		CHKRet(relpFrameRewriteTxnr(pUnackedEtry->pSendbuf, pThis->txnr));
 		pThis->txnr = relpEngineNextTXNR(pThis->txnr);
 		CHKRet(relpSendbufSendAll(pUnackedEtry->pSendbuf, pThis, 0));
