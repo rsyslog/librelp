@@ -3342,7 +3342,7 @@ relpTcpSend(relpTcp_t *const pThis, relpOctet_t *const pBuf, ssize_t *const pLen
 			CHKRet(relpTcpSend_ossl(pThis, pBuf, pLenBuf));
 		}
 	} else {
-		pThis->pEngine->dbgprint((char*)"relpTcpSend: send data: '%.*s'\n", (int) *pLenBuf, pBuf);
+		pThis->pEngine->dbgprint((char*)"relpTcpSend: sending %zd octets\n", *pLenBuf);
 #ifdef MSG_NOSIGNAL
 		written = send(pThis->sock, pBuf, *pLenBuf, MSG_NOSIGNAL);
 #elif defined(SO_NOSIGPIPE)
