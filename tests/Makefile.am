@@ -152,6 +152,7 @@ TESTS=  selftest_receive_watchdog.sh \
 	basic.sh \
 	basic-realistic.sh \
 	session-callbacks.sh \
+	accept-fd-exhaustion.sh \
 	receiver-abort.sh \
 	long-msg.sh \
 	oversize-msg-abort-errmsg.sh \
@@ -235,6 +236,7 @@ EXTRA_DIST=$(TESTS) \
 	dummyclient.py \
 	dummyserver.py \
 	invalid-open.py \
+	accept-fd-exhaustion.py \
 	session-limits.py \
 	client-source-reconnect.sh \
 	session-callbacks.sh \

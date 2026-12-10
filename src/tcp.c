@@ -1050,6 +1050,53 @@ relpTcpSetCloexec(relpEngine_t *const pEngine, const int sock)
 	}
 }
 
+/* Reserve descriptor for accept() when the process has no descriptor left.
+ * The listen socket then stays readable, so the event loop would see it
+ * again at once. With a reserve, the pending connection is accepted and
+ * closed right away (the client sees the connection close) instead.
+ * One reserve is shared by all listeners of the process.
+ */
+static pthread_mutex_t mutSpareFd = PTHREAD_MUTEX_INITIALIZER;
+static int spareFd = -1;
+
+static void
+relpTcpOpenSpareFd(relpEngine_t *const pEngine)
+{
+	pthread_mutex_lock(&mutSpareFd);
+	if(spareFd == -1) {
+		spareFd = open("/dev/null", O_RDONLY);
+		if(spareFd != -1)
+			relpTcpSetCloexec(pEngine, spareFd);
+	}
+	pthread_mutex_unlock(&mutSpareFd);
+}
+
+/* Called after accept() failed with EMFILE or ENFILE. Uses the reserve
+ * descriptor to take one pending connection off the backlog and close it.
+ * Returns 1 if a connection was refused this way.
+ */
+static int
+relpTcpRefuseWithSpareFd(relpEngine_t *const pEngine, const int sock)
+{
+	int bRefused = 0;
+	int newSock;
+
+	pthread_mutex_lock(&mutSpareFd);
+	if(spareFd != -1) {
+		close(spareFd);
+		newSock = accept(sock, NULL, NULL);
+		if(newSock != -1) {
+			close(newSock);
+			bRefused = 1;
+		}
+		spareFd = open("/dev/null", O_RDONLY);
+		if(spareFd != -1)
+			relpTcpSetCloexec(pEngine, spareFd);
+	}
+	pthread_mutex_unlock(&mutSpareFd);
+	return bRefused;
+}
+
 #if defined(WITH_TLS)
 /* relpTcpConnect() leaves the socket in non-blocking mode. The client
  * side TLS setup of both libraries runs its handshake on a blocking
@@ -2121,11 +2168,24 @@ relpTcpDoAcceptConnReq(relpTcp_t **ppThis, const int sock, relpSrv_t *const pSrv
 
 	iNewSock = accept(sock, (struct sockaddr*) &addr, &addrlen);
 	if(iNewSock < 0) {
+		const int errnoAccept = errno;
 		char errStr[1024];
-		_relpEngine_strerror_r(errno, errStr, sizeof(errStr));
-		pSrv->pEngine->dbgprint((char*)"error during accept, sleeping 20ms: %s\n", errStr);
-		doSleep(0, 20000);
-		pSrv->pEngine->dbgprint((char*)"END SLEEP\n");
+		_relpEngine_strerror_r(errnoAccept, errStr, sizeof(errStr));
+		if(errnoAccept == EAGAIN
+#if EWOULDBLOCK != EAGAIN
+		   || errnoAccept == EWOULDBLOCK
+#endif
+		   || errnoAccept == EINTR || errnoAccept == ECONNABORTED) {
+			/* nothing (left) to accept, or the peer already gave up */
+			pSrv->pEngine->dbgprint((char*)"accept: %s, ignored\n", errStr);
+		} else if((errnoAccept == EMFILE || errnoAccept == ENFILE)
+			  && relpTcpRefuseWithSpareFd(pEngine, sock)) {
+			pSrv->pEngine->dbgprint((char*)"accept: %s, connection refused\n", errStr);
+		} else {
+			pSrv->pEngine->dbgprint((char*)"error during accept, sleeping 20ms: %s\n", errStr);
+			doSleep(0, 20000);
+			pSrv->pEngine->dbgprint((char*)"END SLEEP\n");
+		}
 		ABORT_FINALIZE(RELP_RET_ACCEPT_ERR);
 	}
 	relpTcpSetCloexec(pEngine, iNewSock);
@@ -2895,6 +2955,7 @@ relpTcpLstnInit(relpTcp_t *const pThis, unsigned char *pLstnPort, unsigned char 
 
 	pLstnPt = pLstnPort;
 	assert(pLstnPt != NULL);
+	relpTcpOpenSpareFd(pThis->pEngine);
 
 	pThis->pEngine->dbgprint((char*)"creating relp tcp listen socket on port %s\n", pLstnPt);
 
