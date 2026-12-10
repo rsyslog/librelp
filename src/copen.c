@@ -129,8 +129,7 @@ BEGINcommand(S, Init)
 				"request for already open session - aborting session",
 				RELP_RET_INVALID_FRAME);
 		}
-		unsigned char replymsg[] = "500 protocol error: connection already open";
-		relpSessSendResponse(pSess, pFrame->txnr, replymsg, sizeof(replymsg) - 1);
+		/* the error response is sent once, in finalize_it */
 		ABORT_FINALIZE(RELP_RET_SESSION_OPEN);
 	}
 	CHKRet(relpOffersConstructFromFrame(&pCltOffers, pFrame));
@@ -160,6 +159,9 @@ finalize_it:
 		if(iRet == RELP_RET_RQD_FEAT_MISSING) {
 			strncpy(szErrMsg, "500 required command not supported by client", sizeof(szErrMsg));
 			lenErrMsg = 44;
+		} else if(iRet == RELP_RET_SESSION_OPEN) {
+			strncpy(szErrMsg, "500 protocol error: connection already open", sizeof(szErrMsg));
+			lenErrMsg = 43;
 		} else {
 			lenErrMsg = snprintf(szErrMsg, sizeof(szErrMsg), "500 error %d on connect", iRet);
 		}
