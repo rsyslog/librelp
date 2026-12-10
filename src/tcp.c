@@ -2888,6 +2888,7 @@ relpTcpLstnInit(relpTcp_t *const pThis, unsigned char *pLstnPort, unsigned char 
 	struct addrinfo *res = NULL, *r;
 	int maxs, *s, on = 1;
 	int sockflags;
+	int bTlsInitDone = 0;
 	unsigned char *pLstnPt;
 
 	ENTER_RELPFUNC;
@@ -2973,7 +2974,18 @@ relpTcpLstnInit(relpTcp_t *const pThis, unsigned char *pLstnPort, unsigned char 
 			continue;
 		}
 
-		CHKRet(relpTcpLstnInitTLS(pThis));
+		/* The TLS listener state is shared by all listen sockets, so it
+		 * must be set up only once, no matter how many addresses are bound.
+		 */
+		if(!bTlsInitDone) {
+			iRet = relpTcpLstnInitTLS(pThis);
+			if(iRet != RELP_RET_OK) {
+				close(*s);
+				*s = -1;
+				FINALIZE;
+			}
+			bTlsInitDone = 1;
+		}
 
 		if(listen(*s,pThis->iSessMax / 10 + 5) < 0) {
 			/* If the listen fails, it most probably fails because we ask
