@@ -589,11 +589,201 @@ relpTcpDestructTLS_gtls(relpTcp_t *pThis)
 }
 #endif  /* defined(ENABLE_TLS) */
 #if defined(ENABLE_TLS_OPENSSL)
+#if !defined(MSG_NOSIGNAL) && !defined(SO_NOSIGPIPE)
+static ssize_t sendNoSigpipe(const int sock, const void *const buf, const size_t len);
+#endif
+
+#if !defined(LIBRESSL_VERSION_NUMBER)
+/* OpenSSL's socket BIO writes with write(2). If the peer has closed the
+ * connection, that raises SIGPIPE, which terminates an application that
+ * does not ignore it. The plain TCP path avoids this in relpTcpSend(). This
+ * minimal socket BIO does the same for TLS: it reads with recv() and writes
+ * like relpTcpSend(). It supports what OpenSSL's TLS code and librelp use
+ * (set/get fd, close flag, EOF, flush); librelp owns the socket and creates
+ * the BIO with BIO_NOCLOSE.
+ */
+typedef struct {
+	int fd;
+	int bEOF;
+} relpBioNoSigpipeData_t;
+
+static BIO_METHOD *bioMethNoSigpipe = NULL;
+static int bioMethNoSigpipeInitDone = 0;
+
+static int
+relpBioNsCreate(BIO *const b)
+{
+	relpBioNoSigpipeData_t *const d = calloc(1, sizeof(relpBioNoSigpipeData_t));
+	if(d == NULL)
+		return 0;
+	d->fd = -1;
+	BIO_set_data(b, d);
+	BIO_set_init(b, 0);
+	return 1;
+}
+
+static int
+relpBioNsDestroy(BIO *const b)
+{
+	relpBioNoSigpipeData_t *const d = BIO_get_data(b);
+	if(d != NULL) {
+		if(BIO_get_shutdown(b) && BIO_get_init(b) && d->fd != -1)
+			close(d->fd);
+		free(d);
+		BIO_set_data(b, NULL);
+	}
+	BIO_set_init(b, 0);
+	return 1;
+}
+
+static int
+relpBioNsRead(BIO *const b, char *const buf, const int len)
+{
+	relpBioNoSigpipeData_t *const d = BIO_get_data(b);
+	ssize_t r;
+
+	if(buf == NULL || len <= 0 || d == NULL)
+		return 0;
+	errno = 0;
+	r = recv(d->fd, buf, (size_t) len, 0);
+	BIO_clear_retry_flags(b);
+	if(r <= 0) {
+		if(BIO_sock_should_retry((int) r))
+			BIO_set_retry_read(b);
+		else if(r == 0)
+			d->bEOF = 1;
+	}
+	return (int) r;
+}
+
+static int
+relpBioNsWrite(BIO *const b, const char *const buf, const int len)
+{
+	relpBioNoSigpipeData_t *const d = BIO_get_data(b);
+	ssize_t written;
+
+	if(buf == NULL || len < 0 || d == NULL)
+		return -1;
+	errno = 0;
+#	if defined(MSG_NOSIGNAL)
+	written = send(d->fd, buf, (size_t) len, MSG_NOSIGNAL);
+#	elif defined(SO_NOSIGPIPE)
+	written = send(d->fd, buf, (size_t) len, 0); /* SO_NOSIGPIPE is set on the socket */
+#	else
+	written = sendNoSigpipe(d->fd, buf, (size_t) len);
+#	endif
+	BIO_clear_retry_flags(b);
+	if(written <= 0 && BIO_sock_should_retry((int) written))
+		BIO_set_retry_write(b);
+	return (int) written;
+}
+
+static int
+relpBioNsPuts(BIO *const b, const char *const str)
+{
+	return relpBioNsWrite(b, str, (int) strlen(str));
+}
+
+static long
+relpBioNsCtrl(BIO *const b, const int cmd, const long num, void *const ptr)
+{
+	relpBioNoSigpipeData_t *const d = BIO_get_data(b);
+	long ret = 1;
+
+	if(d == NULL)
+		return 0;
+	switch(cmd) {
+	case BIO_C_SET_FD:
+		d->fd = *((int *) ptr);
+		d->bEOF = 0;
+		BIO_set_shutdown(b, (int) num);
+		BIO_set_init(b, 1);
+		break;
+	case BIO_C_GET_FD:
+		if(BIO_get_init(b)) {
+			if(ptr != NULL)
+				*((int *) ptr) = d->fd;
+			ret = d->fd;
+		} else {
+			ret = -1;
+		}
+		break;
+	case BIO_CTRL_GET_CLOSE:
+		ret = BIO_get_shutdown(b);
+		break;
+	case BIO_CTRL_SET_CLOSE:
+		BIO_set_shutdown(b, (int) num);
+		break;
+	case BIO_CTRL_EOF:
+		ret = d->bEOF;
+		break;
+	case BIO_CTRL_DUP:
+	case BIO_CTRL_FLUSH:
+		ret = 1;
+		break;
+	default:
+		ret = 0;
+		break;
+	}
+	return ret;
+}
+
+/* returns NULL if the method cannot be created; caller then uses the
+ * plain socket BIO. Called with mutSsl held.
+ */
+static BIO_METHOD *
+relpTcpGetBioMethNoSigpipe_ossl(void)
+{
+	BIO_METHOD *meth;
+	int idx;
+
+	if(bioMethNoSigpipeInitDone)
+		return bioMethNoSigpipe;
+	bioMethNoSigpipeInitDone = 1;
+	if((idx = BIO_get_new_index()) == -1)
+		return NULL;
+	meth = BIO_meth_new(idx | BIO_TYPE_SOURCE_SINK | BIO_TYPE_DESCRIPTOR,
+		"librelp socket (no SIGPIPE)");
+	if(meth == NULL)
+		return NULL;
+	if(   !BIO_meth_set_write(meth, relpBioNsWrite)
+	   || !BIO_meth_set_read(meth, relpBioNsRead)
+	   || !BIO_meth_set_puts(meth, relpBioNsPuts)
+	   || !BIO_meth_set_ctrl(meth, relpBioNsCtrl)
+	   || !BIO_meth_set_create(meth, relpBioNsCreate)
+	   || !BIO_meth_set_destroy(meth, relpBioNsDestroy)) {
+		BIO_meth_free(meth);
+		return NULL;
+	}
+	bioMethNoSigpipe = meth;
+	return bioMethNoSigpipe;
+}
+#endif /* !defined(LIBRESSL_VERSION_NUMBER) */
+
 BIO *
 relpTcpNewSocketBio_ossl(const int sock)
 {
+	BIO *bio = NULL;
+#	if defined(SO_NOSIGPIPE)
+	const int noSigPipe = 1;
+	/* best effort: covers OpenSSL's own socket BIO on platforms with it */
+	(void) setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, sizeof(noSigPipe));
+#	endif
+#	if !defined(LIBRESSL_VERSION_NUMBER)
+	BIO_METHOD *meth;
+	pthread_mutex_lock(&mutSsl);
+	meth = relpTcpGetBioMethNoSigpipe_ossl();
+	pthread_mutex_unlock(&mutSsl);
+	if(meth != NULL) {
+		bio = BIO_new(meth);
+		if(bio != NULL)
+			BIO_set_fd(bio, sock, BIO_NOCLOSE);
+		return bio;
+	}
+#	endif
 	/* relpTcp_t owns sock and closes it in relpTcpDestruct(). */
-	return BIO_new_socket(sock, BIO_NOCLOSE);
+	bio = BIO_new_socket(sock, BIO_NOCLOSE);
+	return bio;
 }
 
 static relpRetVal LIBRELP_ATTR_NONNULL()
@@ -1298,7 +1488,7 @@ relpTcpAcceptConnReqInitTLS_gtls(relpTcp_t *const pThis, relpSrv_t *const pSrv)
 	int r;
 	ENTER_RELPFUNC;
 
-	r = gnutls_init(&pThis->session, GNUTLS_SERVER);
+	r = gnutls_init(&pThis->session, GNUTLS_SERVER | GNUTLS_NO_SIGNAL);
 	if(chkGnutlsCode(pThis, "Failed to initialize GnuTLS", RELP_RET_ERR_TLS_SETUP, r)) {
 		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
 	}
@@ -3410,7 +3600,7 @@ relpTcpConnectTLSInit_gtls(relpTcp_t *const pThis)
 		pThis->pEngine->dbgprint((char*)"DDDD: gnutls_global_init() called\n");
 		called_gnutls_global_init = 1;
 	}
-	r = gnutls_init(&pThis->session, GNUTLS_CLIENT);
+	r = gnutls_init(&pThis->session, GNUTLS_CLIENT | GNUTLS_NO_SIGNAL);
 	if(chkGnutlsCode(pThis, "Failed to initialize GnuTLS", RELP_RET_ERR_TLS_SETUP, r)) {
 		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
 	}
