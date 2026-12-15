@@ -235,7 +235,6 @@ EXTRA_DIST=$(TESTS) \
 	set-envvars.in \
 	dummyclient.py \
 	dummyserver.py \
-	silentserver.py \
 	invalid-open.py \
 	session-limits.py \
 	client-source-reconnect.sh \

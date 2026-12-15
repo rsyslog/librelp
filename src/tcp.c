@@ -1051,78 +1051,7 @@ relpTcpSetCloexec(relpEngine_t *const pEngine, const int sock)
 }
 
 #if defined(WITH_TLS)
-/* The client TLS handshake runs on a blocking socket (see
- * relpTcpClearNonBlocking()). Without a bound, a server that accepts the TCP
- * connection but never answers the ClientHello (a lost reply, a stale NAT or
- * load-balancer entry) blocks the caller in recv() forever: the connect never
- * fails, so the client never retries. The handshake gets the same deadline
- * as the TCP connect, connectTimeoutSec, counted from its start; 0 or less
- * keeps it unbounded.
- */
-static int
-relpTcpHandshakeStart(relpTcp_t *const pThis, struct timespec *const deadline)
-{
-	if(pThis->connectTimeoutSec <= 0)
-		return 0;
-	if(clock_gettime(CLOCK_MONOTONIC, deadline) != 0)
-		return 0;
-	deadline->tv_sec += pThis->connectTimeoutSec;
-	return 1;
-}
-
-/* Limits the next blocking read or write of the handshake to the time left
- * before DEADLINE. Returns 0 once the deadline has passed. With BOUNDED 0,
- * or to clear the limit after the handshake, the socket gets no limit.
- */
-static int
-relpTcpHandshakeSetIoTimeout(relpTcp_t *const pThis, const int bounded, const struct timespec *const deadline)
-{
-	struct timeval tv = { 0, 0 };
-	if(bounded) {
-		struct timespec now;
-		if(clock_gettime(CLOCK_MONOTONIC, &now) != 0)
-			return 0;
-		long long leftMs = (long long) (deadline->tv_sec - now.tv_sec) * 1000
-			+ (deadline->tv_nsec - now.tv_nsec) / 1000000;
-		if(leftMs <= 0)
-			return 0;
-		tv.tv_sec = (time_t) (leftMs / 1000);
-		tv.tv_usec = (suseconds_t) ((leftMs % 1000) * 1000);
-	}
-	if(setsockopt(pThis->sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0
-	   || setsockopt(pThis->sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) != 0) {
-		pThis->pEngine->dbgprint((char*)"librelp: cannot set the handshake timeout on fd %d, errno %d\n",
-			pThis->sock, errno);
-	}
-	return 1;
-}
-
-static void
-relpTcpHandshakeTimedOut(relpTcp_t *const pThis)
-{
-	char errmsg[256];
-	snprintf(errmsg, sizeof(errmsg), "TLS handshake did not complete within %d seconds",
-		pThis->connectTimeoutSec);
-	callOnErr(pThis, errmsg, RELP_RET_TIMED_OUT);
-}
-
-/* relpTcpConnect() leaves the socket in non-blocking mode. The client
- * side TLS setup of both libraries runs its handshake on a blocking
- * socket, so it clears O_NONBLOCK first.
- */
-static relpRetVal LIBRELP_ATTR_NONNULL()
-relpTcpClearNonBlocking(relpTcp_t *const pThis)
-{
-	ENTER_RELPFUNC;
-	const int flags = fcntl(pThis->sock, F_GETFL);
-	if(flags == -1 || fcntl(pThis->sock, F_SETFL, flags & ~O_NONBLOCK) == -1) {
-		pThis->pEngine->dbgprint((char*)"librelp: cannot switch fd %d to blocking mode, errno %d\n",
-			pThis->sock, errno);
-		ABORT_FINALIZE(RELP_RET_IO_ERR);
-	}
-finalize_it:
-	LEAVE_RELPFUNC;
-}
+static relpRetVal relpTcpClientHandshake(relpTcp_t *pThis);
 #endif /* #if defined(WITH_TLS) */
 
 relpRetVal
@@ -1899,17 +1828,12 @@ finalize_it:
 static relpRetVal
 relpTcpConnectTLSInit_ossl(relpTcp_t *const pThis)
 {
-	int sockflags;
-	struct timespec deadline = { 0, 0 };
-	int bounded;
 	ENTER_RELPFUNC;
 	RELPOBJ_assert(pThis, Tcp);
 	pThis->pEngine->dbgprint((char*)"relpTcpConnectTLSInit openssl\n");
 
 	/* SSL Objects */
 	BIO *conn = NULL;
-
-	CHKRet(relpTcpClearNonBlocking(pThis));
 
 	CHKRet(relpTcpInitTLS(pThis));
 
@@ -1964,32 +1888,7 @@ BIO_set_nbio( conn, 1 );
 
 	/* Perform the TLS handshake */
 	pThis->pEngine->dbgprint((char*)"relpTcpConnectTLSInit: try handshake for [%p]\n", (void *)pThis);
-	bounded = relpTcpHandshakeStart(pThis, &deadline);
-	/* On the blocking socket, a handshake still pending after a step means
-	 * the read or write was interrupted or hit the timeout set here. */
-	do {
-		if(!relpTcpHandshakeSetIoTimeout(pThis, bounded, &deadline)) {
-			relpTcpHandshakeSetIoTimeout(pThis, 0, NULL);
-			relpTcpHandshakeTimedOut(pThis);
-			ABORT_FINALIZE(RELP_RET_TIMED_OUT);
-		}
-		iRet = relpTcpRtryHandshake(pThis);
-	} while(iRet == RELP_RET_OK && pThis->rtryOp == relpTCP_RETRY_handshake);
-	relpTcpHandshakeSetIoTimeout(pThis, 0, NULL);
-	if(iRet != RELP_RET_OK)
-		goto finalize_it;
-
-	/* set the socket to non-blocking IO (we do this on the recv() for non-TLS */
-	if((sockflags = fcntl(pThis->sock, F_GETFL)) != -1) {
-		sockflags |= O_NONBLOCK;
-		/* SETFL could fail too, so get it caught by the subsequent
-		 * error check.  */
-		if(fcntl(pThis->sock, F_SETFL, sockflags) == -1) {
-			callOnErr(pThis, (char*) "error setting socket to non-blocking",
-				RELP_RET_ERR_TLS_SETUP);
-			ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
-		}
-	}
+	CHKRet(relpTcpClientHandshake(pThis));
 
 finalize_it:
 	/* Connect appears to be done here */
@@ -3464,14 +3363,9 @@ static relpRetVal LIBRELP_ATTR_NONNULL()
 relpTcpConnectTLSInit_gtls(relpTcp_t *const pThis)
 {
 	int r;
-	int sockflags;
-	struct timespec deadline = { 0, 0 };
-	int bounded;
 	ENTER_RELPFUNC;
 	RELPOBJ_assert(pThis, Tcp);
 	pThis->pEngine->dbgprint((char*)"relpTcpConnectTLSInit_gnutls\n");
-
-	CHKRet(relpTcpClearNonBlocking(pThis));
 
 	if(!called_gnutls_global_init) {
 		gnutls_global_init();
@@ -3538,36 +3432,8 @@ relpTcpConnectTLSInit_gtls(relpTcp_t *const pThis)
 	gnutls_transport_set_ptr(pThis->session, (gnutls_transport_ptr_t) pThis->sock);
 	//gnutls_handshake_set_timeout(pThis->session, GNUTLS_DEFAULT_HANDSHAKE_TIMEOUT);
 
-	/* Perform the TLS handshake. On the blocking socket, GNUTLS_E_INTERRUPTED
-	 * and GNUTLS_E_AGAIN mean the read or write was interrupted or hit the
-	 * timeout set here: retry until the deadline. */
-	bounded = relpTcpHandshakeStart(pThis, &deadline);
-	do {
-		if(!relpTcpHandshakeSetIoTimeout(pThis, bounded, &deadline)) {
-			relpTcpHandshakeSetIoTimeout(pThis, 0, NULL);
-			relpTcpHandshakeTimedOut(pThis);
-			ABORT_FINALIZE(RELP_RET_TIMED_OUT);
-		}
-		r = gnutls_handshake(pThis->session);
-		pThis->pEngine->dbgprint((char*)"DDDD: gnutls_handshake: %d: %s\n", r, gnutls_strerror(r));
-	} while(r == GNUTLS_E_INTERRUPTED || r == GNUTLS_E_AGAIN);
-	relpTcpHandshakeSetIoTimeout(pThis, 0, NULL);
-	if(r != GNUTLS_E_SUCCESS) {
-		chkGnutlsCode(pThis, "TLS handshake failed", RELP_RET_ERR_TLS_SETUP, r);
-		ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
-	}
-
-	/* set the socket to non-blocking IO (we do this on the recv() for non-TLS */
-	if((sockflags = fcntl(pThis->sock, F_GETFL)) != -1) {
-		sockflags |= O_NONBLOCK;
-		/* SETFL could fail too, so get it caught by the subsequent
-		 * error check.  */
-		if(fcntl(pThis->sock, F_SETFL, sockflags) == -1) {
-			callOnErr(pThis, (char*) "error setting socket to non-blocking",
-				RELP_RET_ERR_TLS_SETUP);
-			ABORT_FINALIZE(RELP_RET_ERR_TLS_SETUP);
-		}
-	}
+	/* Perform the TLS handshake */
+	CHKRet(relpTcpClientHandshake(pThis));
 finalize_it:
 	LEAVE_RELPFUNC;
 }
@@ -3980,6 +3846,67 @@ relpTcpGetRtryDirection(NOTLS_UNUSED relpTcp_t *const pThis)
 	#endif /* #ifdef  WITH_TLS*/
 	return r;
 }
+
+#if defined(WITH_TLS)
+/* Run the client TLS handshake. relpTcpConnect() leaves the socket
+ * non-blocking: between handshake steps, wait in poll() for the direction
+ * the TLS library needs. A server that accepts the TCP connection but never
+ * answers would otherwise block the client forever, so the handshake gets
+ * the same limit as the TCP connect, connectTimeoutSec, counted from its
+ * start (no limit if 0 or less).
+ */
+static relpRetVal LIBRELP_ATTR_NONNULL()
+relpTcpClientHandshake(relpTcp_t *const pThis)
+{
+	struct timespec deadline, now;
+	struct pollfd pfd;
+	long long leftMs;
+	int timeout;
+	int dir;
+	char errmsg[256];
+	ENTER_RELPFUNC;
+
+	if(pThis->connectTimeoutSec > 0) {
+		clock_gettime(CLOCK_MONOTONIC, &deadline);
+		deadline.tv_sec += pThis->connectTimeoutSec;
+	}
+	pThis->rtryOp = relpTCP_RETRY_handshake;
+	while(1) {
+		CHKRet(relpTcpRtryHandshake(pThis));
+		if(pThis->rtryOp != relpTCP_RETRY_handshake)
+			break;
+
+		timeout = -1;
+		if(pThis->connectTimeoutSec > 0) {
+			clock_gettime(CLOCK_MONOTONIC, &now);
+			leftMs = (long long)(deadline.tv_sec - now.tv_sec) * 1000
+				+ (deadline.tv_nsec - now.tv_nsec) / 1000000;
+			if(leftMs <= 0)
+				break;
+			timeout = leftMs > INT_MAX ? INT_MAX : (int) leftMs;
+		}
+		dir = (pThis->pEngine->tls_lib == 0) ? relpTcpGetRtryDirection_gtls(pThis)
+						     : relpTcpGetRtryDirection_ossl(pThis);
+		pfd.fd = pThis->sock;
+		pfd.events = dir ? POLLOUT : POLLIN;
+		if(poll(&pfd, 1, timeout) == -1 && errno != EINTR) {
+			pThis->pEngine->dbgprint((char*)"librelp: poll() during TLS handshake "
+				"on fd %d failed, errno %d\n", pThis->sock, errno);
+			ABORT_FINALIZE(RELP_RET_IO_ERR);
+		}
+	}
+
+	if(pThis->rtryOp == relpTCP_RETRY_handshake) {
+		snprintf(errmsg, sizeof(errmsg), "TLS handshake did not complete within %d seconds",
+			pThis->connectTimeoutSec);
+		callOnErr(pThis, errmsg, RELP_RET_TIMED_OUT);
+		ABORT_FINALIZE(RELP_RET_TIMED_OUT);
+	}
+
+finalize_it:
+	LEAVE_RELPFUNC;
+}
+#endif /* #if defined(WITH_TLS) */
 
 void
 relpTcpExitTLS(void) {
