@@ -1,6 +1,15 @@
 ----------------------------------------------------------------------
 Version 2.0.1 - unreleased
 Changes:
+- tcp: the client TLS handshake now times out (#400)
+  The handshake of a client connection gets the same limit as the TCP
+  connect (connect timeout, 10 seconds by default). Before, a server that
+  accepted the TCP connection but never answered the ClientHello, or
+  whose answer was lost, blocked the client in recv() forever, and the
+  application never reconnected (rsyslog omrelp: the action stayed stuck
+  until rsyslogd was restarted). The connect now fails with "TLS
+  handshake did not complete within N seconds" and the application can
+  retry. A connect timeout of 0 keeps the handshake unbounded.
 - tcp: reverse names with control characters are no longer used as host
   name (#368)
   A name from the reverse lookup that contains a C0 control character

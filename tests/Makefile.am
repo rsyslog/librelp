@@ -119,7 +119,8 @@ TLS_TESTS=  \
 	tls-permitted-peer-no-authmode.sh \
 	tls-receiver-abort.sh \
 	tls-missing-param-sender.sh \
-	tls-missing-param-receiver.sh
+	tls-missing-param-receiver.sh \
+	tls-handshake-silent-server.sh
 GNUTLS_TESTS=tls-gnutls-sha256-fingerprint.sh
 TLS_VALGRIND_TESTS= \
 	tls-basic-vg.sh \
@@ -234,6 +235,7 @@ EXTRA_DIST=$(TESTS) \
 	set-envvars.in \
 	dummyclient.py \
 	dummyserver.py \
+	silentserver.py \
 	invalid-open.py \
 	session-limits.py \
 	client-source-reconnect.sh \
