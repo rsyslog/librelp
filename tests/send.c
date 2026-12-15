@@ -50,6 +50,7 @@ static int kill_on_msg = 0;	/* 0 - do not kill, else exact message */
 static int kill_signal = SIGUSR1;	/* signal to use when we kill */
 static pid_t kill_pid = 0;
 static int connect_retries = 15;	/* how many retries on connect failure? */
+static int connect_timeout = 0;	/* connect timeout in seconds, 0: library default */
 
 #define USR_MAGIC 0x1234FFee
 struct usrdata { /* used for testing user pointer pass-back */
@@ -266,8 +267,9 @@ int main(int argc, char *argv[]) {
 	#define KILL_PID	'I'
 	#define DBGFILE		'D'
 	#define CONNECT_RETRIES	'R'
+	#define CONNECT_TIMEOUT	'C'
 #if defined(_AIX)
-	while((c = getopt(argc, argv, "a:c:e:d:D:I:K:l:m:n:NP:p:R:S:Tt:vx:y:z:")) != EOF) {
+	while((c = getopt(argc, argv, "a:C:c:e:d:D:I:K:l:m:n:NP:p:R:S:Tt:vx:y:z:")) != EOF) {
 #else
 	static struct option long_options[] =
 	{
@@ -285,11 +287,12 @@ int main(int argc, char *argv[]) {
 		{"kill-signal", required_argument, 0, KILL_SIGNAL},
 		{"kill-pid", required_argument, 0, KILL_PID},
 		{"connect-retries", required_argument, 0, CONNECT_RETRIES},
+		{"connect-timeout", required_argument, 0, CONNECT_TIMEOUT},
 		{"no-exit-on-error", no_argument, 0, 'N'},
 		{0, 0, 0, 0}
 	};
 
-	while((c = getopt_long(argc, argv, "a:c:e:d:D:I:K:l:m:n:NP:p:R:S:Tt:vx:y:z:", long_options, &option_index)) != -1) {
+	while((c = getopt_long(argc, argv, "a:C:c:e:d:D:I:K:l:m:n:NP:p:R:S:Tt:vx:y:z:", long_options, &option_index)) != -1) {
 #endif
 		switch(c) {
 		case 'a':
@@ -375,6 +378,9 @@ int main(int argc, char *argv[]) {
 		case CONNECT_RETRIES:
 			connect_retries = atoi(optarg);
 			break;
+		case CONNECT_TIMEOUT:
+			connect_timeout = atoi(optarg);
+			break;
 		default:
 			print_usage();
 			exit(1);
@@ -444,6 +450,9 @@ int main(int argc, char *argv[]) {
 	TRY(relpCltSetUsrPtr(pRelpClt, userdata));
 
 	TRY(relpCltSetTimeout(pRelpClt, timeout));
+	if(connect_timeout > 0) {
+		TRY(relpCltSetConnTimeout(pRelpClt, connect_timeout));
+	}
 	if(bEnableTLS) {
 		TRY(relpCltEnableTLS(pRelpClt));
 		TRY(relpCltSetTlsConfigCmd(pRelpClt, tlsConfigCmd));
