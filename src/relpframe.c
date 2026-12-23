@@ -214,7 +214,10 @@ relpFrameProcessOctetRcvd(relpFrame_t **const ppThis,
 				ABORT_FINALIZE(RELP_RET_INVALID_FRAME);
 
 			CHKRet(relpFramePlanPayload(pSess, pThis->lenData));
-			pThis->pData = malloc(pSess->maxCharsStore);
+			/* maxCharsStore can be 0 (max data size 0 in truncate mode);
+			 * malloc(0) may return NULL, so always allocate one byte.
+			 */
+			pThis->pData = malloc(pSess->maxCharsStore > 0 ? pSess->maxCharsStore : 1);
 			if(pThis->pData == NULL)
 				ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
 
