@@ -28,7 +28,15 @@
 #	include <sys/epoll.h>
 #endif
 
+#include <time.h>
 #include "librelp.h"
+
+/* clock used to measure timeouts: it must not jump with wall-clock changes */
+#ifdef CLOCK_MONOTONIC
+#	define RELP_TIMEOUT_CLOCK CLOCK_MONOTONIC
+#else
+#	define RELP_TIMEOUT_CLOCK CLOCK_REALTIME
+#endif
 
 /* "config params" - these can be overridden by defining the
  * respective constants at compile time.
