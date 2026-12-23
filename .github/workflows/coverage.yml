@@ -48,7 +48,9 @@ jobs:
       UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -89,7 +91,9 @@ jobs:
     timeout-minutes: 50
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install dependencies
         run: |
@@ -142,7 +146,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: github.repository == 'rsyslog/rsyslog'
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@ab904c41d6ece82784817410c45d8b8c02684457  # v3.1.6
         with:
           files: coverage.info
           token: ${{ secrets.CODECOV_TOKEN }}
