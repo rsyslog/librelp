@@ -35,7 +35,7 @@ PYTHON_EOF
 ) || { stop_receiver; exit 1; }
 read -r OPENED_PORT UNOPENED_PORT <<< "$PORTS"
 
-$PYTHON ${srcdir}/invalid-open.py
+$PYTHON ${srcdir}/invalid-open.py || { stop_receiver; exit 1; }
 
 for i in $(seq 1 100); do
 	if check_output_only "session open failed reason=" ${CALLBACK_FILE}; then
