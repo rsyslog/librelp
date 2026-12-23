@@ -112,6 +112,7 @@ TLS_TESTS=  \
 	tls-wildcard-multi-peer.sh \
 	tls-basic-tlscommand.sh \
 	tls-basic-tlscommand-ciphers.sh \
+	tls-ossl-min-tls12.sh \
 	tls-basic-certchain.sh \
 	tls-certvalid-untrusted.sh \
 	tls-basic-certvalid-mixed.sh \
