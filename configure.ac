@@ -233,6 +233,96 @@ fi
 # it carries no useful signal here and is dropped from the warning set.
 WARN_CFLAGS="$(echo "$WARN_CFLAGS" | sed s/-Winline//g)"
 
+# build hardening (stack protector, fortify, relro/now)
+# Flags are only added if the toolchain accepts them and if the user or
+# distribution has not already set an equivalent in CFLAGS/CPPFLAGS/LDFLAGS.
+AC_ARG_ENABLE(hardening,
+        [AS_HELP_STRING([--enable-hardening],[Enable compiler/linker hardening flags @<:@default=yes@:>@])],
+        [case "${enableval}" in
+         yes) enable_hardening="yes" ;;
+          no) enable_hardening="no" ;;
+           *) AC_MSG_ERROR(bad value ${enableval} for --enable-hardening) ;;
+         esac],
+        [enable_hardening="yes"]
+)
+HARDEN_CFLAGS=
+HARDEN_CPPFLAGS=
+HARDEN_LDFLAGS=
+if test "$enable_hardening" = "yes"; then
+	hardening_user_flags=" $CFLAGS $CPPFLAGS "
+	hardening_user_ldflags=" $LDFLAGS "
+	hardening_optimized=no
+	# the last -O option wins; no -O option means no optimization
+	for hardening_opt in $CFLAGS; do
+		case "$hardening_opt" in
+		-O0) hardening_optimized=no ;;
+		-O|-O[[1-9sgz]]|-Ofast) hardening_optimized=yes ;;
+		esac
+	done
+
+	case "$hardening_user_flags" in
+	*" -fstack-protector"*|*" -fno-stack-protector"*) ;;
+	*)
+		AC_MSG_CHECKING([whether the compiler accepts -fstack-protector-strong])
+		save_CFLAGS="$CFLAGS"
+		CFLAGS="$CFLAGS -Werror -fstack-protector-strong"
+		AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+			[AC_MSG_RESULT(yes)
+			 HARDEN_CFLAGS="$HARDEN_CFLAGS -fstack-protector-strong"],
+			[AC_MSG_RESULT(no)])
+		CFLAGS="$save_CFLAGS"
+		;;
+	esac
+
+	case "$hardening_user_flags" in
+	*_FORTIFY_SOURCE*) ;;
+	*)
+		if test "$hardening_optimized" = "yes"; then
+			AC_MSG_CHECKING([whether the compiler accepts -D_FORTIFY_SOURCE=2])
+			save_CFLAGS="$CFLAGS"
+			CFLAGS="$CFLAGS -Werror -D_FORTIFY_SOURCE=2"
+			# a toolchain that already defines it (e.g. Ubuntu) warns of a redefinition
+			AC_COMPILE_IFELSE([AC_LANG_PROGRAM([#include <string.h>], [])],
+				[AC_MSG_RESULT(yes)
+				 HARDEN_CPPFLAGS="$HARDEN_CPPFLAGS -D_FORTIFY_SOURCE=2"],
+				[AC_MSG_RESULT(no)])
+			CFLAGS="$save_CFLAGS"
+		fi
+		;;
+	esac
+
+	case "$hardening_user_ldflags" in
+	*" -Wl,-z,relro"*|*" -Wl,-z,norelro"*) ;;
+	*)
+		AC_MSG_CHECKING([whether the linker accepts -Wl,-z,relro])
+		save_LDFLAGS="$LDFLAGS"
+		LDFLAGS="$LDFLAGS -Wl,-z,relro"
+		AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+			[AC_MSG_RESULT(yes)
+			 HARDEN_LDFLAGS="$HARDEN_LDFLAGS -Wl,-z,relro"],
+			[AC_MSG_RESULT(no)])
+		LDFLAGS="$save_LDFLAGS"
+		;;
+	esac
+
+	case "$hardening_user_ldflags" in
+	*" -Wl,-z,now"*|*" -Wl,-z,lazy"*) ;;
+	*)
+		AC_MSG_CHECKING([whether the linker accepts -Wl,-z,now])
+		save_LDFLAGS="$LDFLAGS"
+		LDFLAGS="$LDFLAGS -Wl,-z,now"
+		AC_LINK_IFELSE([AC_LANG_PROGRAM([], [])],
+			[AC_MSG_RESULT(yes)
+			 HARDEN_LDFLAGS="$HARDEN_LDFLAGS -Wl,-z,now"],
+			[AC_MSG_RESULT(no)])
+		LDFLAGS="$save_LDFLAGS"
+		;;
+	esac
+fi
+AC_SUBST(HARDEN_CFLAGS)
+AC_SUBST(HARDEN_CPPFLAGS)
+AC_SUBST(HARDEN_LDFLAGS)
+
 # valgrind
 AC_ARG_ENABLE(valgrind,
         [AS_HELP_STRING([--enable-valgrind],[Enable valgrind tests@<:@default=yes@:>@])],
@@ -272,6 +362,7 @@ echo "librelp will be compiled with the following settings:"
 echo
 echo "run valgrind in testbench:       $enable_valgrind"
 echo "Debug mode enabled:              $enable_debug"
+echo "hardening enabled:               $enable_hardening"
 echo "GNUTLS enabled:                  $enable_tls"
 echo "GNUTLS authentication supported: $have_gnutls_certificate_set_verify_function"
 echo "OPENSSL enabled:                 $enable_tls_openssl"
