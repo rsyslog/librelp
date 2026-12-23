@@ -9,9 +9,6 @@
  * Licensed under the Apache License, Version 2.0.
  * See COPYING.ASL20 for the license text.
  *
- * ALL CONTRIBUTORS PLEASE NOTE that by sending contributions, you assign
- * your copyright to Adiscon GmbH, Germany.
- *
  * Note: gnutls_certificate_set_verify_function is problematic, as it
  *       is not available in old GnuTLS versions, but rather important
  *       for verifying certificates correctly.
