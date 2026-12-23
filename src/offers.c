@@ -268,9 +268,9 @@ finalize_it:
 
 /* create as string with the complete offers. The string is dynamically
  * allocated and passed to the caller. The caller is responsible for
- * freeing it. This function always allocates a sufficiently large
- * string (TODO: ensure that!). A string my be prepended to the offers
- * block (this is for rsp status). If that is not desired, the param
+ * freeing it. The string is allocated with its exact required size
+ * (plus a terminating NUL, which is not counted in *plenStr). A string
+ * may be prepended to the offers block (this is for rsp status). If that is not desired, the param
  * must be NULL, in which case its length is simply ignored (suggest to use
  * 0 in that case).
  * rgerhards, 2008-03-24
@@ -280,10 +280,9 @@ relpOffersToString(relpOffers_t *pThis, unsigned char *pszHdr, const size_t lenH
 		   unsigned char **ppszOffers, size_t *plenStr)
 {
 	unsigned char *pszOffers = NULL;
-	unsigned char *pszOffersNew;
 	size_t iStr;
-	size_t currSize;
-	size_t iAlloc;
+	size_t lenTotal = 0;
+	size_t lenItem;
 	relpOffer_t *pOffer;
 	relpOfferValue_t *pOfferVal;
 
@@ -291,17 +290,27 @@ relpOffersToString(relpOffers_t *pThis, unsigned char *pszHdr, const size_t lenH
 	assert(ppszOffers != NULL);
 	RELPOBJ_assert(pThis, Offers);
 
-	if(pszHdr != NULL && lenHdr > 4096)
-		iAlloc = 4096 + lenHdr;
-	else
-		iAlloc = 4096;
+	/* first determine the exact size needed: header, names, '=', values,
+	 * ',' between values, '\n' between offers and a terminating NUL.
+	 */
+	if(pszHdr != NULL)
+		lenTotal = lenHdr;
+	for(pOffer = pThis->pRoot ; pOffer != NULL ; pOffer = pOffer->pNext) {
+		lenItem = strlen((char*)pOffer->szName) + 2; /* '=' and ',' or '\n' */
+		for(pOfferVal = pOffer->pValueRoot ; pOfferVal != NULL ; pOfferVal = pOfferVal->pNext) {
+			lenItem += strlen((char*)pOfferVal->szVal) + 1;
+		}
+		if(lenTotal + lenItem < lenTotal) /* size_t overflow */
+			ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+		lenTotal += lenItem;
+	}
+	if(lenTotal + 1 < lenTotal)
+		ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
+	lenTotal++; /* terminating NUL */
 
-	if((pszOffers = malloc(iAlloc)) == NULL) {
+	if((pszOffers = malloc(lenTotal)) == NULL) {
 		ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
 	}
-
-	currSize = iAlloc;
-	iAlloc = 4096;
 
 	/* check if we need to prepend anything */
 	if(pszHdr == NULL) {
@@ -312,33 +321,21 @@ relpOffersToString(relpOffers_t *pThis, unsigned char *pszHdr, const size_t lenH
 	}
 
 	for(pOffer = pThis->pRoot ; pOffer != NULL ; pOffer = pOffer->pNext) {
-		/* we use -3 in the realloc-guard ifs so that we have space for constants following! */
-		if(currSize - iStr - 3 < strlen((char*)pOffer->szName)) {
-			if((pszOffersNew = realloc(pszOffers, currSize + iAlloc)) == NULL) {
-				ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
-			}
-			pszOffers = pszOffersNew;
-			currSize += iAlloc;
-		}
-		strcpy((char*)pszOffers+iStr, (char*)pOffer->szName);
-		iStr += strlen((char*)pOffer->szName);
+		lenItem = strlen((char*)pOffer->szName);
+		memcpy(pszOffers+iStr, pOffer->szName, lenItem);
+		iStr += lenItem;
 		pszOffers[iStr++] = '=';
 		for(pOfferVal = pOffer->pValueRoot ; pOfferVal != NULL ; pOfferVal = pOfferVal->pNext) {
-			if(currSize - iStr - 3 < strlen((char*)pOfferVal->szVal)) {
-				if((pszOffersNew = realloc(pszOffers, currSize + iAlloc)) == NULL) {
-					ABORT_FINALIZE(RELP_RET_OUT_OF_MEMORY);
-				}
-				pszOffers = pszOffersNew;
-				currSize += iAlloc;
-			}
-			strcpy((char*)pszOffers+iStr, (char*)pOfferVal->szVal);
-			iStr += strlen((char*)pOfferVal->szVal);
+			lenItem = strlen((char*)pOfferVal->szVal);
+			memcpy(pszOffers+iStr, pOfferVal->szVal, lenItem);
+			iStr += lenItem;
 			if(pOfferVal->pNext != NULL)
 				pszOffers[iStr++] = ',';
 		}
 		if(pOffer->pNext != NULL)
 			pszOffers[iStr++] = '\n';
 	}
+	pszOffers[iStr] = '\0';
 
 	*ppszOffers = pszOffers;
 	*plenStr = iStr;
