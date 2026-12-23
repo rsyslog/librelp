@@ -144,6 +144,8 @@ relpCltReconnect(relpClt_t *const pThis)
 {
 	ENTER_RELPFUNC;
 	RELPOBJ_assert(pThis, Clt);
+	if(pThis->pSess == NULL)
+		ABORT_FINALIZE(RELP_RET_INVALID_HDL);
 	RELPOBJ_assert(pThis->pSess, Sess);
 
 	/* A reconnect opens a new socket and uses the latest source binding. */
@@ -375,6 +377,8 @@ PART_OF_API
 void
 relpCltHintBurstBegin(relpClt_t *const pThis)
 {
+	if(pThis->pSess == NULL || pThis->pSess->pTcp == NULL)
+		return;
 	relpTcpHintBurstBegin(pThis->pSess->pTcp);
 }
 /* this is the counterpart to relpCltHintBurstBegin -- see there for doc */
@@ -382,6 +386,8 @@ PART_OF_API
 void
 relpCltHintBurstEnd(relpClt_t *const pThis)
 {
+	if(pThis->pSess == NULL || pThis->pSess->pTcp == NULL)
+		return;
 	relpTcpHintBurstEnd(pThis->pSess->pTcp);
 }
 
