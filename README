@@ -7,3 +7,6 @@ doc/relp.md.
 TLS support needs OpenSSL 1.1.1 or newer, or GnuTLS 3.6.5 or newer.
 
 License: Apache License, Version 2.0 (see COPYING and COPYING.ASL20).
+
+Contributing: read AGENTS.md before opening a pull request; it applies to
+human and AI contributors alike. Security issues: see SECURITY.md.

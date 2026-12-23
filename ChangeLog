@@ -17,6 +17,12 @@ Changes:
 - CI: a release tag builds the source tarball with make distcheck and
   attaches it with its SHA-256 file to the GitHub release; the release
   text is taken from this ChangeLog (#367)
+- doc: AGENTS.md describes how to build, test and submit changes (#270)
+  It is written for AI coding agents and applies to all contributors:
+  security reports stay private (SECURITY.md), one topic and one commit
+  per pull request, tests for fixes, no incompatible API/ABI changes,
+  and commit messages that state verified facts. The release tarball
+  now includes AGENTS.md.
 
 ----------------------------------------------------------------------
 Version 2.0.0 - 2026-12-08
