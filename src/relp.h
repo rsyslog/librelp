@@ -143,6 +143,9 @@ struct relpEngine_s {
 	int lenSessLst;
 	pthread_mutex_t mutSessLst;
 	unsigned maxSessions; /* maximum accepted server sessions across all listeners */
+	unsigned nRefused; /* connections refused at maxSessions since the last report */
+	int bRefusalReported; /* lastRefusalReport is valid */
+	time_t lastRefusalReport; /* monotonic time of the last report */
 	unsigned openTimeout; /* absolute deadline for completing a server open, seconds */
 	unsigned idleTimeout; /* inactivity deadline for established server sessions, seconds */
 

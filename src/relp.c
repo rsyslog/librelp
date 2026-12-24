@@ -20,6 +20,7 @@
 #include <sys/socket.h>
 #include <string.h>
 #include <errno.h>
+#include <limits.h>
 #include <unistd.h>
 #include <assert.h>
 #include <fcntl.h>
@@ -1204,6 +1205,30 @@ doSend(relpEngine_t *const pThis, relpEngSessLst_t *pSessEtry, int sock)
 	}
 }
 
+/* Tell the application that connections are refused because maxSessions is
+ * reached. A peer can cause refusals at will, so at most one report is made
+ * per REFUSAL_REPORT_INTERVAL. Each report carries the number of refusals
+ * since the previous one. Only called from the event loop thread.
+ */
+#define REFUSAL_REPORT_INTERVAL 60 /* seconds */
+static void
+reportRefusedSession(relpEngine_t *const pThis)
+{
+	struct timespec now;
+	if(pThis->nRefused < UINT_MAX)
+		++pThis->nRefused;
+	if(clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+		return;
+	if(pThis->bRefusalReported && now.tv_sec - pThis->lastRefusalReport < REFUSAL_REPORT_INTERVAL)
+		return;
+	relpEngineCallOnGenericErr(pThis, "librelp", RELP_RET_SESSION_LIMIT,
+		"session limit (%u) reached, connections refused since last report: %u",
+		pThis->maxSessions, pThis->nRefused);
+	pThis->nRefused = 0;
+	pThis->bRefusalReported = 1;
+	pThis->lastRefusalReport = now.tv_sec;
+}
+
 static void
 handleConnectionRequest(relpEngine_t *const pThis, relpSrv_t *pSrv, int sock)
 {
@@ -1215,8 +1240,10 @@ handleConnectionRequest(relpEngine_t *const pThis, relpSrv_t *pSrv, int sock)
 	const int atCapacity = nSess + (unsigned)relpEngineRdnsPending(pThis) >= pThis->maxSessions;
 	if(atCapacity) {
 		const int rejectedSock = accept(sock, NULL, NULL);
-		if(rejectedSock >= 0)
+		if(rejectedSock >= 0) {
 			close(rejectedSock);
+			reportRefusedSession(pThis);
+		}
 		return;
 	}
 	relpEngineAcceptSess(pThis, pSrv, sock);

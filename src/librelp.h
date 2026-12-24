@@ -156,6 +156,7 @@ typedef enum relpCmdEnaState_e { /* command enabled state - what are we permitte
 #define RELP_RET_SESSION_OPEN	RELPERR_BASE + 47	/**< RELP session is (already) open */
 #define RELP_RET_EAGAIN		RELPERR_BASE + 48	/**< transport write made no progress */
 #define RELP_RET_NOT_SUPPORTED	RELPERR_BASE + 49	/**< requested feature/param not supported */
+#define RELP_RET_SESSION_LIMIT	RELPERR_BASE + 50	/**< connection refused, max number of sessions reached */
 
 /* relp frame oversize modes */
 #define RELP_OVERSIZE_ABORT 0				/**< abort connection on oversize frame */
@@ -191,7 +192,9 @@ relpRetVal relpEngineListnerConstructFinalize(relpEngine_t *pThis, relpSrv_t *pS
 relpRetVal relpEngineSetStop(relpEngine_t *pThis);
 relpRetVal relpEngineSetFamily(relpEngine_t *pThis, int ai_family);
 /** Limit accepted server sessions across all listeners (default: 500). Must be positive.
- * Configure before relpEngineRun(). */
+ * Configure before relpEngineRun(). Connections above the limit are closed. This is
+ * reported via the generic error callback with RELP_RET_SESSION_LIMIT, at most once
+ * per minute. */
 relpRetVal relpEngineSetMaxSessions(relpEngine_t *pThis, unsigned maxSessions);
 /** Set the absolute deadline for completing TLS and RELP open (default: 30 seconds). Must be positive.
  * Configure before relpEngineRun(). */
