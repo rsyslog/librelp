@@ -122,7 +122,6 @@ callOnErr(const relpTcp_t *__restrict__ const pThis,
 
 #if  defined(WITH_TLS)
 /* forward definitions */
-static int LIBRELP_ATTR_NONNULL() relpTcpGetCN(char *const namebuf, const size_t lenNamebuf, const char *const szDN);
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION
 static int relpTcpVerifyCertificateCallback(gnutls_session_t session);
 static int relpTcpChkPeerName(relpTcp_t *const pThis, void* cert);
@@ -354,13 +353,53 @@ relpOsslAsn1StrLen(const ASN1_STRING *const str)
 #endif
 }
 
+/* Obtain the common name (CN) of the certificate subject. The CN is read
+ * from the CN attribute itself (by OID), never by searching the printed
+ * subject, so text like "CN=x" inside another attribute (O, OU, ...) is not
+ * mistaken for the CN. Returns 0 on success, 1 if there is no CN, 2 if the
+ * CN is not usable as a name (too long, embedded NUL, not convertible) and
+ * 3 if the subject carries more than one CN (ambiguous identity).
+ */
+static int
+relpTcpGetCN_ossl(X509 *const cert, char *const namebuf, const size_t lenNamebuf)
+{
+	X509_NAME *const subj = X509_get_subject_name(cert);
+	unsigned char *utf8 = NULL;
+	int idx;
+	int len;
+	int r;
+
+	if(subj == NULL) {
+		return 1;
+	}
+	idx = X509_NAME_get_index_by_NID(subj, NID_commonName, -1);
+	if(idx < 0) {
+		return 1;
+	}
+	if(X509_NAME_get_index_by_NID(subj, NID_commonName, idx) >= 0) {
+		return 3;
+	}
+	len = ASN1_STRING_to_UTF8(&utf8,
+		X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subj, idx)));
+	if(len <= 0 || utf8 == NULL || (size_t) len >= lenNamebuf
+	   || memchr(utf8, '\0', (size_t) len) != NULL) {
+		r = 2;
+	} else {
+		memcpy(namebuf, utf8, (size_t) len);
+		namebuf[len] = '\0';
+		r = 0;
+	}
+	OPENSSL_free(utf8);
+	return r;
+}
+
 /* Check the peer's ID in name auth mode. */
 static int
 relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 {
 	int r;
 	int bFoundPositiveMatch = 0;
-	char *x509name = NULL;
+	char cnBuf[1024];
 	char allNames[32*1024]; /* work buffer */
 	int iAllNames = 0;
 	X509 *cert = (X509*)vcert;
@@ -381,14 +420,14 @@ relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 	bFoundPositiveMatch = 0;
 	allNames[0] = '\0';
 
-	/* Obtain Namex509 name from subject */
-	x509name = X509_NAME_oneline(X509_get_subject_name(cert), NULL, 0);
-
-	pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_ossl: checking - peername '%s'\n", x509name);
-	if((r = relpTcpGetCN(allNames, sizeof(allNames), x509name)) == 0) {
-		relpTcpChkOnePeerName(pThis, allNames, &bFoundPositiveMatch);
+	if((r = relpTcpGetCN_ossl(cert, cnBuf, sizeof(cnBuf))) == 0) {
+		if(relpTcpAddToCertNamesBuffer(pThis, allNames, sizeof(allNames),
+				&iAllNames, cnBuf) != 0)
+			ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
+		relpTcpChkOnePeerName(pThis, cnBuf, &bFoundPositiveMatch);
 	} else {
-		pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_ossl: error %d extracting CN\n", r);
+		pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_ossl: no usable CN (%d), "
+			"not checking it\n", r);
 	}
 
 	if(!bFoundPositiveMatch) {
@@ -406,19 +445,22 @@ relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 				asDnsName = GENERAL_NAME_get0_value(gnDnsName, &gtype);
 				if(gtype != GEN_DNS)
 					continue;
-				if(asDnsName == NULL)
+				if(asDnsName == NULL) {
+					callOnAuthErr(pThis, allNames, "certificate has an unreadable "
+						"DNS name", RELP_RET_AUTH_CERT_INVL);
 					ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
+				}
 				sanLen = relpOsslAsn1StrLen(asDnsName);
 
 				sanData = ASN1_STRING_get0_data(asDnsName);
 				if(sanLen == 0 || sanLen >= sizeof(sanName) || sanData == NULL
-				   || memchr(sanData, '\0', sanLen) != NULL)
+				   || memchr(sanData, '\0', sanLen) != NULL) {
+					callOnAuthErr(pThis, allNames, "certificate has an invalid DNS "
+						"name (empty, too long or embedded NUL)", RELP_RET_AUTH_CERT_INVL);
 					ABORT_FINALIZE(RELP_RET_AUTH_CERT_INVL);
+				}
 				memcpy(sanName, sanData, sanLen);
 				sanName[sanLen] = '\0';
-
-				pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_ossl: checking - "
-					"altName: '%s'\n", sanName);
 
 				/* Add to Names Buffer first */
 				if (relpTcpAddToCertNamesBuffer(pThis, allNames, sizeof(allNames),
@@ -446,9 +488,6 @@ relpTcpChkPeerName_ossl(relpTcp_t *const pThis, void *vcert)
 
 finalize_it:
 	/* Free mem */
-	if (x509name != NULL){
-		OPENSSL_free(x509name);
-	}
 	if (san_names != NULL){
 		GENERAL_NAMES_free(san_names);
 	}
@@ -2308,9 +2347,8 @@ relpTcpChkOnePeerName(relpTcp_t *const pThis, char *peername, int *pbFoundPositi
 
 	/* stop at the first permitted peer entry that matches */
 	for(i = 0 ; i < pThis->permittedPeers.nmemb && !*pbFoundPositiveMatch ; ++i) {
-		pThis->pEngine->dbgprint((char*)"relpTcpChkOnePeerName: compare peername "
-			"'%s' with permitted name '%s'\n",
-			peername, pThis->permittedPeers.peer[i].name);
+		pThis->pEngine->dbgprint((char*)"relpTcpChkOnePeerName: compare with "
+			"permitted name '%s'\n", pThis->permittedPeers.peer[i].name);
 
 		if(pThis->permittedPeers.peer[i].wildcardRoot == NULL) {
 			/* simple string, only, no wildcards */
@@ -2322,7 +2360,12 @@ relpTcpChkOnePeerName(relpTcp_t *const pThis, char *peername, int *pbFoundPositi
 	}
 }
 
-/* helper to consistently add names to error message buffer */
+/* helper to consistently add names to error message buffer.
+ * Certificate names are peer-controlled. Control characters, DEL and the
+ * backslash are written as \xHH so that a name cannot break the error
+ * message (e.g. inject a fake log line) when the caller logs it. The debug
+ * output shows the name in this escaped form, too; do not print it elsewhere.
+ */
 static int
 relpTcpAddToCertNamesBuffer(relpTcp_t *const pThis,
 	char *const buf,
@@ -2330,86 +2373,51 @@ relpTcpAddToCertNamesBuffer(relpTcp_t *const pThis,
 	int *p_currIdx,
 	const char *const certName)
 {
-	int r = 0;
+	static const char prefix[] = "DNSname: ";
+	static const char suffix[] = "; ";
+	size_t idx;
+	size_t i;
 	assert(buf != NULL);
 	assert(p_currIdx != NULL);
-	const int currIdx = *p_currIdx;
-	const int n = snprintf(buf + currIdx, buflen - currIdx,
-		"DNSname: %s; ", certName);
-	if(n < 0 || n >= (int) (buflen - currIdx)) {
-		callOnAuthErr(pThis, "", "certificate validation failed, names "
-			"inside certificate are way too long (> 32KiB)",
-			RELP_RET_AUTH_CERT_INVL);
-		r = RELP_RET_PARAM_ERROR;
-	} else {
-		*p_currIdx += n;
+	assert(*p_currIdx >= 0 && (size_t) *p_currIdx < buflen);
+	idx = (size_t) *p_currIdx;
+
+	if(buflen - idx <= sizeof(prefix) - 1)
+		goto too_long;
+	memcpy(buf + idx, prefix, sizeof(prefix) - 1);
+	idx += sizeof(prefix) - 1;
+	for(i = 0 ; certName[i] != '\0' ; ++i) {
+		const unsigned char c = (unsigned char) certName[i];
+		if(c < 0x20 || c == 0x7f || c == '\\') {
+			if(buflen - idx <= 4)
+				goto too_long;
+			snprintf(buf + idx, 5, "\\x%02x", c);
+			idx += 4;
+		} else {
+			if(buflen - idx <= 1)
+				goto too_long;
+			buf[idx++] = (char) c;
+		}
 	}
-	return r;
+	if(buflen - idx <= sizeof(suffix) - 1)
+		goto too_long;
+	memcpy(buf + idx, suffix, sizeof(suffix) - 1);
+	idx += sizeof(suffix) - 1;
+	buf[idx] = '\0';
+	pThis->pEngine->dbgprint((char*)"relpTcpAddToCertNamesBuffer: checking %s\n",
+		buf + *p_currIdx);
+	*p_currIdx = (int) idx;
+	return 0;
+
+too_long:
+	buf[*p_currIdx] = '\0';
+	callOnAuthErr(pThis, "", "certificate validation failed, names "
+		"inside certificate are way too long (> 32KiB)",
+		RELP_RET_AUTH_CERT_INVL);
+	return RELP_RET_PARAM_ERROR;
 }
 #endif /* defined(HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION) || defined(ENABLE_TLS_OPENSSL) */
 
-
-#if defined(WITH_TLS)
-/* Obtain the CN from the DN field and hand it back to the caller
- * (which is responsible for destructing it). We try to follow
- * RFC2253 as far as it makes sense for our use-case. This function
- * is considered a compromise providing good-enough correctness while
- * limiting code size and complexity. If a problem occurs, we may enhance
- * this function. A (pointer to a) certificate must be caller-provided.
- * The buffer for the name (namebuf) must also be caller-provided. A
- * size of 1024 is most probably sufficien. The
- * function returns 0 if all went well, something else otherwise.
- * Note that non-0 is also returned if no CN is found.
- */
-static int LIBRELP_ATTR_NONNULL()
-relpTcpGetCN(char *const namebuf, const size_t lenNamebuf, const char *const szDN)
-{
-	int r;
-	size_t i,j;
-	int bFound;
-
-	/* now search for the CN part */
-	i = 0;
-	bFound = 0;
-	while(!bFound && szDN[i] != '\0') {
-		/* note that we do not overrun our string due to boolean shortcut
-		 * operations. If we have '\0', the if does not match and evaluation
-		 * stops. Order of checks is obviously important!
-		 */
-		if(szDN[i] == 'C' && szDN[i+1] == 'N' && szDN[i+2] == '=') {
-			bFound = 1;
-			i += 2;
-		}
-		i++;
-
-	}
-
-	if(!bFound) {
-		r = 1; goto done;
-	}
-
-	/* we found a common name, now extract it */
-	j = 0;
-	while(szDN[i] != '\0' && szDN[i] != ',' && szDN[i] != '/' && j < lenNamebuf-1) {
-		if(szDN[i] == '\\') {
-			/* hex escapes are not implemented */
-			r = 2; goto done;
-		} else {
-			namebuf[j++] = szDN[i];
-		}
-		++i; /* char processed */
-	}
-	namebuf[j] = '\0';
-
-	/* we got it - we ignore the rest of the DN string (if any). So we may
-	 * not detect if it contains more than one CN
-	 */
-	r = 0;
-
-done:
-	return r;
-}
-#endif /* WITH_TLS */
 
 #if defined(ENABLE_TLS)
 #ifdef HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION
@@ -2461,25 +2469,39 @@ relpTcpChkPeerFingerprint(relpTcp_t *const pThis, gnutls_x509_crt_t cert)
 
 
 #if defined(HAVE_GNUTLS_CERTIFICATE_SET_VERIFY_FUNCTION)
-/* Obtain the CN from the DN of the GnuTLS certificate.
+/* Obtain the common name (CN) of the GnuTLS certificate subject. The CN is
+ * read from the CN attribute itself (by OID), never by searching the printed
+ * DN, so text like "CN=x" inside another attribute (O, OU, ...) is not
+ * mistaken for the CN. Returns 0 on success, 1 if there is no CN, 2 if the
+ * CN is not usable as a name (too long, embedded NUL) and 3 if the subject
+ * carries more than one CN (ambiguous identity).
  */
 static int
 relpTcpGetCNFromCert(relpTcp_t *const pThis, gnutls_x509_crt_t cert, char *namebuf, const size_t lenNamebuf)
 {
-	int r;
 	int gnuRet;
 	size_t size;
-	char szDN[1024]; /* this should really be large enough for any non-malicious case... */
+	char second[8];
 
-	size = sizeof(szDN);
-	gnuRet = gnutls_x509_crt_get_dn(cert, (char*)szDN, &size);
-	if(chkGnutlsCode(pThis, "Failed to obtain DN from certificate", RELP_RET_ERR_TLS, gnuRet)) {
-		r = 1; goto done;
-	}
+	size = lenNamebuf;
+	gnuRet = gnutls_x509_crt_get_dn_by_oid(cert, GNUTLS_OID_X520_COMMON_NAME, 0, 0,
+		namebuf, &size);
+	if(gnuRet == GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE)
+		return 1;
+	if(gnuRet == GNUTLS_E_SHORT_MEMORY_BUFFER)
+		return 2;
+	if(chkGnutlsCode(pThis, "Failed to obtain CN from certificate", RELP_RET_ERR_TLS, gnuRet))
+		return 2;
+	if(size == 0 || size >= lenNamebuf || memchr(namebuf, '\0', size) != NULL)
+		return 2;
+	namebuf[size] = '\0';
 
-	r = relpTcpGetCN(namebuf, lenNamebuf, szDN);
-done:
-	return r;
+	size = sizeof(second);
+	gnuRet = gnutls_x509_crt_get_dn_by_oid(cert, GNUTLS_OID_X520_COMMON_NAME, 1, 0,
+		second, &size);
+	if(gnuRet != GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE)
+		return 3;
+	return 0;
 }
 
 
@@ -2494,6 +2516,7 @@ relpTcpChkPeerName_gtls(relpTcp_t *const pThis, void *vcert)
 	int iAltName;
 	char allNames[32*1024]; /* for error-reporting */
 	int iAllNames;
+	int r;
 	size_t szAltNameLen;
 	int bFoundPositiveMatch;
 	int gnuRet;
@@ -2517,35 +2540,48 @@ relpTcpChkPeerName_gtls(relpTcp_t *const pThis, void *vcert)
 	allNames[0] = '\0';
 
 	/* first search through the dNSName subject alt names */
-	iAltName = 0;
-	while(!bFoundPositiveMatch) { /* loop broken below */
+	for(iAltName = 0 ; !bFoundPositiveMatch ; ++iAltName) {
 		szAltNameLen = sizeof(szAltName);
 		gnuRet = gnutls_x509_crt_get_subject_alt_name(cert, iAltName,
 				szAltName, &szAltNameLen, NULL);
-		if(gnuRet < 0)
-			break;
-		else if(gnuRet == GNUTLS_SAN_DNSNAME) {
-			pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_gtls: subject alt dnsName: '%s'\n",
-				szAltName);
-			if (relpTcpAddToCertNamesBuffer(pThis, allNames, sizeof(allNames),
-					&iAllNames, szAltName) != 0) {
-				ABORT_FINALIZE(GNUTLS_E_CERTIFICATE_ERROR);
-			}
-			relpTcpChkOnePeerName(pThis, szAltName, &bFoundPositiveMatch);
-			/* do NOT break, because there may be multiple dNSName's! */
+		if(gnuRet == GNUTLS_E_REQUESTED_DATA_NOT_AVAILABLE)
+			break; /* no more names */
+		if(gnuRet == GNUTLS_E_X509_UNKNOWN_SAN)
+			continue; /* name type we do not know - cannot be a dNSName */
+		if(gnuRet < 0) {
+			/* includes GNUTLS_E_SHORT_MEMORY_BUFFER: an overlong name must
+			 * neither be truncated nor hide the names behind it */
+			callOnAuthErr(pThis, allNames, "certificate has an unreadable or "
+				"too long subject alt name", RELP_RET_AUTH_CERT_INVL);
+			ABORT_FINALIZE(GNUTLS_E_CERTIFICATE_ERROR);
 		}
-		++iAltName;
+		if(gnuRet != GNUTLS_SAN_DNSNAME)
+			continue;
+		if(szAltNameLen == 0 || szAltNameLen >= sizeof(szAltName)
+		   || memchr(szAltName, '\0', szAltNameLen) != NULL) {
+			callOnAuthErr(pThis, allNames, "certificate has an invalid DNS "
+				"name (empty, too long or embedded NUL)", RELP_RET_AUTH_CERT_INVL);
+			ABORT_FINALIZE(GNUTLS_E_CERTIFICATE_ERROR);
+		}
+		szAltName[szAltNameLen] = '\0';
+		if (relpTcpAddToCertNamesBuffer(pThis, allNames, sizeof(allNames),
+				&iAllNames, szAltName) != 0) {
+			ABORT_FINALIZE(GNUTLS_E_CERTIFICATE_ERROR);
+		}
+		relpTcpChkOnePeerName(pThis, szAltName, &bFoundPositiveMatch);
+		/* do NOT stop on a non-match, there may be multiple dNSName's! */
 	}
 
 	if(!bFoundPositiveMatch) {
-		/* if we did not succeed so far, we try the CN part of the DN... */
-		if(relpTcpGetCNFromCert(pThis, cert, cnBuf, sizeof(cnBuf)) == 0) {
-			pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_gtls: relpTcp now "
-				"checking auth for CN '%s'\n", cnBuf);
+		/* if we did not succeed so far, we try the CN of the subject... */
+		if((r = relpTcpGetCNFromCert(pThis, cert, cnBuf, sizeof(cnBuf))) == 0) {
 			if (relpTcpAddToCertNamesBuffer(pThis, allNames, sizeof(allNames), &iAllNames, cnBuf)) {
 				ABORT_FINALIZE(GNUTLS_E_CERTIFICATE_ERROR);
 			}
 			relpTcpChkOnePeerName(pThis, cnBuf, &bFoundPositiveMatch);
+		} else {
+			pThis->pEngine->dbgprint((char*)"relpTcpChkPeerName_gtls: no usable CN (%d), "
+				"not checking it\n", r);
 		}
 	}
 
