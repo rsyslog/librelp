@@ -314,6 +314,13 @@ relpSessAcceptFinish(relpSess_t *const pThis, const char *const pszHostName)
 	if(clock_gettime(CLOCK_MONOTONIC, &now) == 0)
 		pThis->acceptedAt = pThis->lastActivity = now.tv_sec;
 finalize_it:
+	if(iRet != RELP_RET_OK) {
+		/* The transport is not usable (for example, a failed first TLS
+		 * handshake freed the SSL object). Mark the session broken so the
+		 * destructor does not try to send "serverclose" over it.
+		 */
+		pThis->sessState = eRelpSessState_BROKEN;
+	}
 	LEAVE_RELPFUNC;
 }
 

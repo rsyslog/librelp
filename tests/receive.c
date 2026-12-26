@@ -330,13 +330,14 @@ int main(int argc, char *argv[]) {
 	int append_outfile = 0;
 	int watchdog_timeout = 60; /* one seconds looks like a good default */
 	int no_exit_on_err = 0;
+	int enable_dns = 0;
 	int omit_syslog_callback = 0;
 	int i = 0;
 	const char *tlslib = NULL;
 	const char* outfile_name = NULL;
 
 #if defined(_AIX)
-	while((c = getopt(argc, argv, "1:2:3:a:c:Ae:F:l:m:No:O:P:p:qQTvW:C:x:y:z:")) != EOF) {
+	while((c = getopt(argc, argv, "1:2:3:a:c:ADe:F:l:m:No:O:P:p:qQTvW:C:x:y:z:")) != EOF) {
 #else
 	static struct option long_options[] =
 	{
@@ -359,10 +360,11 @@ int main(int argc, char *argv[]) {
 		{"idle-timeout", required_argument, 0, '3'},
 		{"fail-syslog-callback", no_argument, 0, 'q'},
 		{"omit-syslog-callback", no_argument, 0, 'Q'},
+		{"dns", no_argument, 0, 'D'},
 		{0, 0, 0, 0}
 	};
 
-	while((c = getopt_long(argc, argv, "1:2:3:a:c:Ae:F:l:m:No:O:P:p:qQTvW:C:x:y:z:", long_options, &option_index)) != -1) {
+	while((c = getopt_long(argc, argv, "1:2:3:a:c:ADe:F:l:m:No:O:P:p:qQTvW:C:x:y:z:", long_options, &option_index)) != -1) {
 #endif
 		switch(c) {
 		case '1':
@@ -467,6 +469,9 @@ int main(int argc, char *argv[]) {
 		case 'N':
 			no_exit_on_err = 1;
 			break;
+		case 'D': /* reverse DNS lookups, as rsyslog imrelp uses by default */
+			enable_dns = 1;
+			break;
 		case 'q':
 			fail_syslog_callback = 1;
 			break;
@@ -559,7 +564,7 @@ int main(int argc, char *argv[]) {
 	TRY(relpEngineSetFamily(pRelpEngine, protFamily));
 	if(!omit_syslog_callback)
 		TRY(relpEngineSetSyslogRcv(pRelpEngine, onSyslogRcv));
-	TRY(relpEngineSetDnsLookupMode(pRelpEngine, 0)); /* 0=disable */
+	TRY(relpEngineSetDnsLookupMode(pRelpEngine, enable_dns)); /* 0=disable */
 
 	TRY(relpEngineListnerConstruct(pRelpEngine, &pRelpSrv));
 	// Create userdata pointer as soon as possible for error callbacks

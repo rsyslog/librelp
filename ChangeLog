@@ -1,6 +1,33 @@
 ----------------------------------------------------------------------
-Version 2.0.1 - unreleased
+Version 2.0.1 - 2026-12-23
+librelp 2.0.1 fixes a remotely triggerable crash that was introduced in
+2.0.0 (CVE-2026-151663). Only 2.0.0 is affected.
+
+Security fixes:
+- OpenSSL: a failed first TLS handshake no longer crashes a listener with
+  DNS lookups enabled [CVE-2026-151663]
+  Since 2.0.0 a new connection waits for its reverse DNS lookup before TLS
+  starts. If the TLS handshake then failed, librelp tried to send a
+  "serverclose" over the TLS object that was already freed. With OpenSSL
+  before 3.2 this crashed the process. Any host that can reach the listener
+  could trigger it, without credentials. Listeners that use GnuTLS, plain
+  TCP or OpenSSL 3.2 and newer are not affected, nor are librelp releases
+  before 2.0.0. Distribution packages that backported the 2.0.0 DNS fix
+  (CVE-2026-146711) need this fix as well.
+  Workaround for 2.0.0: disable DNS lookups (rsyslog:
+  global(net.enableDNS="off")), use GnuTLS, or restrict the RELP port to
+  known senders.
+  Found by:
+  - Rainer Gerhards of Adiscon, using OpenAI Codex
+- tcp: a TLS transport without a library object is never used
+  Sending or receiving after a failed TLS setup now returns an I/O error
+  for both TLS libraries. This is defence in depth for the fix above.
+
 Changes:
+- API: new function relpSessGetPeerInfo() (#370)
+  It returns the numeric peer address and port of a server session and
+  whether the RELP open handshake was completed. It may only be called
+  during a session lifecycle callback.
 - tcp: reverse names with control characters are no longer used as host
   name (#368)
   A name from the reverse lookup that contains a C0 control character
@@ -9,11 +36,11 @@ Changes:
   modules and other resolvers (e.g. musl) returned them unchanged, so
   the bytes reached the application (rsyslog: fromhost) and log files.
   Ordinary names are unchanged.
-- build: libtool version-info is now 6:1:6 (#366)
+- build: libtool version-info is now 7:0:7 (#366)
   2.0.0 was released with 6:0:6, the same value as 1.15.0, so both
-  install librelp.so.0.6.0. The exported interface is unchanged, so the
-  soname stays librelp.so.0 and no recompilation is needed; 2.0.1 will
-  install librelp.so.0.6.1.
+  install librelp.so.0.6.0. 2.0.1 adds one exported function (see above)
+  and installs librelp.so.0.7.0. The soname stays librelp.so.0 and no
+  recompilation is needed.
 - CI: a release tag builds the source tarball with make distcheck and
   attaches it with its SHA-256 file to the GitHub release; the release
   text is taken from this ChangeLog (#367)
