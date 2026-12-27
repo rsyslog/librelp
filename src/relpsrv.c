@@ -17,6 +17,8 @@
 #include <string.h>
 #include <assert.h>
 #include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include "relp.h"
 #include "relpsrv.h"
 #include "tcp.h"
@@ -211,6 +213,76 @@ relpSrvSetLstnAddr(relpSrv_t *const pThis, unsigned char *pLstnAddr)
 {
 	RELPOBJ_assert(pThis, Srv);
 	return relpSrvSetEndpointString(&pThis->bindNode, pLstnAddr);
+}
+
+/* relpTcpLstnInit counts only descriptors for which listen() succeeded.
+ * Read those endpoints directly. The configured service may be "0" and
+ * the kernel can assign a different port to each address. */
+static relpRetVal
+getListenerPort(const relpSrv_t *const server, const int family, unsigned short *const result)
+{
+	unsigned short found = 0;
+	for(int i = 1; i <= relpSrvGetNumLstnSocks(server); ++i) {
+		struct sockaddr_storage address;
+		socklen_t length = sizeof(address);
+		unsigned short port;
+		if(getsockname(relpSrvGetLstnSock(server, i), (struct sockaddr *)&address, &length) != 0 ||
+		   length < sizeof(struct sockaddr) || length > sizeof(address))
+			return RELP_RET_IO_ERR;
+		if(family != AF_UNSPEC && family != address.ss_family)
+			continue;
+
+		if(address.ss_family == AF_INET) {
+			struct sockaddr_in addr4;
+			if(length < sizeof(addr4))
+				return RELP_RET_IO_ERR;
+			memcpy(&addr4, &address, sizeof(addr4));
+			port = ntohs(addr4.sin_port);
+		} else if(address.ss_family == AF_INET6) {
+			struct sockaddr_in6 addr6;
+			if(length < sizeof(addr6))
+				return RELP_RET_IO_ERR;
+			memcpy(&addr6, &address, sizeof(addr6));
+			port = ntohs(addr6.sin6_port);
+		} else {
+			return RELP_RET_IO_ERR;
+		}
+		if(port == 0 || (found != 0 && found != port))
+			return RELP_RET_INVALID_PORT;
+		found = port;
+	}
+	if(found == 0)
+		return RELP_RET_NOT_FOUND;
+	*result = found;
+	return RELP_RET_OK;
+}
+
+PART_OF_API
+relpRetVal
+relpSrvGetBoundPort(relpSrv_t *const pThis, const int family, unsigned short *const pPort)
+{
+	if(pPort == NULL)
+		return RELP_RET_INVALID_PARAM;
+	*pPort = 0;
+	if(pThis == NULL || (family != AF_INET && family != AF_INET6 && family != AF_UNSPEC))
+		return RELP_RET_INVALID_PARAM;
+	RELPOBJ_assert(pThis, Srv);
+
+	/* A TCP object alone is insufficient. Registering the listener with
+	 * the engine can still fail after its sockets have been opened. */
+	relpEngine_t *const engine = pThis->pEngine;
+	relpRetVal result = RELP_RET_INVALID_PARAM;
+	pthread_mutex_lock(&engine->mutSrvLst);
+	if(!engine->runStarted) {
+		for(const relpEngSrvLst_t *entry = engine->pSrvLstRoot; entry != NULL; entry = entry->pNext) {
+			if(entry->pSrv == pThis) {
+				result = getListenerPort(pThis, family, pPort);
+				break;
+			}
+		}
+	}
+	pthread_mutex_unlock(&engine->mutSrvLst);
+	return result;
 }
 
 /* mode==NULL is valid and means "no change" */

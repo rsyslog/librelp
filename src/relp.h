@@ -136,6 +136,7 @@ struct relpEngine_s {
 	relpEngSrvLst_t *pSrvLstLast;
 	int lenSrvLst;
 	pthread_mutex_t mutSrvLst;
+	int runStarted; /* protected by mutSrvLst, set on first entry to relpEngineRun */
 
 	/* linked list of our sessions */
 	relpEngSessLst_t *pSessLstRoot;

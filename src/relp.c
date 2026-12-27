@@ -147,8 +147,8 @@ delSessFromEpoll(relpEngine_t *const pThis, relpEngSessLst_t *pSessEtry)
 }
 #endif
 
-/* add an entry to our server list. The server object is handed over and must
- * no longer be accessed by the caller.
+/* Register the server and transfer ownership to the engine. The caller
+ * may still query its bound port until the first relpEngineRun().
  * rgerhards, 2008-03-17
  */
 static relpRetVal
@@ -1618,6 +1618,10 @@ relpEngineRun(relpEngine_t *const pThis)
 	relpRetVal loopRet;
 	ENTER_RELPFUNC;
 	RELPOBJ_assert(pThis, Engine);
+
+	pthread_mutex_lock(&pThis->mutSrvLst);
+	pThis->runStarted = 1;
+	pthread_mutex_unlock(&pThis->mutSrvLst);
 
 	iRet = engineEventLoopInit(pThis);
 	if(iRet != RELP_RET_OK) {

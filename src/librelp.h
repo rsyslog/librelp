@@ -286,6 +286,19 @@ relpRetVal relpEngineSetOnSessOpenFail(relpEngine_t *pThis,
 relpRetVal relpSessGetPeerInfo(const relpSess_t *pSess,
 			     const char **peerIP, const char **peerPort, int *established);
 
+/* Query a borrowed listener after relpEngineListnerConstructFinalize()
+ * succeeds and before the first relpEngineRun(). The engine owns the
+ * listener. Do not race this call with setup, run or destruction.
+ *
+ * family accepts AF_INET, AF_INET6 or AF_UNSPEC (all listening sockets).
+ * On success, *pPort is the single distinct matching port in host byte
+ * order. On failure it is reset to zero if supplied. Returns
+ * RELP_RET_INVALID_PARAM for invalid arguments or lifecycle state,
+ * RELP_RET_NOT_FOUND for no matching socket, RELP_RET_INVALID_PORT
+ * for different matching ports, or RELP_RET_IO_ERR on a socket error.
+ */
+relpRetVal relpSrvGetBoundPort(relpSrv_t *pThis, int family, unsigned short *pPort);
+
 /* exposed server property set functions */
 relpRetVal relpSrvSetLstnPort(relpSrv_t *pThis, unsigned char *pLstnPort);
 relpRetVal relpSrvSetLstnAddr(relpSrv_t *pThis, unsigned char *pLstnAddr);
