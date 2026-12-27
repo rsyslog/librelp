@@ -11,9 +11,6 @@
  *
  * Licensed under the Apache License, Version 2.0.
  * See COPYING.ASL20 for the license text.
- *
- * ALL CONTRIBUTORS PLEASE NOTE that by sending contributions, you assign
- * your copyright to Adiscon GmbH, Germany.
  */
 #ifndef LIBRELP_H_INCLUDED
 #define	LIBRELP_H_INCLUDED
