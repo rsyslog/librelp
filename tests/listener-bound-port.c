@@ -67,6 +67,8 @@ main(void)
 	relpSrv_t *loopback = NULL, *other = NULL, *wildcard = NULL;
 	unsigned char dynamic[] = "0", address[] = "127.0.0.1";
 	unsigned short port = 1, first, ipv4, ipv6;
+	unsigned short expected4 = 0, expected6 = 0;
+	relpRetVal ret4, ret6;
 	int stop = 1;
 	int result = EXIT_FAILURE;
 
@@ -104,7 +106,6 @@ main(void)
 	CHECK(relpSrvGetBoundPort(loopback, AF_INET, &port) == RELP_RET_OK && port == first);
 	/* Determine which wildcard sockets actually started. A connection
 	 * alone could also succeed on one of our other open listeners. */
-	unsigned short expected4 = 0, expected6 = 0;
 	for(int i = 1; i <= relpSrvGetNumLstnSocks(wildcard); ++i) {
 		struct sockaddr_storage endpoint;
 		socklen_t length = sizeof(endpoint);
@@ -124,14 +125,14 @@ main(void)
 		}
 	}
 	CHECK(expected4 != 0 || expected6 != 0);
-	const relpRetVal ret4 = relpSrvGetBoundPort(wildcard, AF_INET, &ipv4);
+	ret4 = relpSrvGetBoundPort(wildcard, AF_INET, &ipv4);
 	if(expected4 != 0) {
 		CHECK(ret4 == RELP_RET_OK && ipv4 == expected4);
 		CHECK(connectLoopback(ipv4) == 0);
 	} else {
 		CHECK(ret4 == RELP_RET_NOT_FOUND && ipv4 == 0);
 	}
-	const relpRetVal ret6 = relpSrvGetBoundPort(wildcard, AF_INET6, &ipv6);
+	ret6 = relpSrvGetBoundPort(wildcard, AF_INET6, &ipv6);
 	if(expected6 != 0) {
 		CHECK(ret6 == RELP_RET_OK && ipv6 == expected6);
 	} else {
