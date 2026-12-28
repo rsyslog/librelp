@@ -122,6 +122,7 @@ TLS_TESTS=  \
 	tls-client-auth-no-cert.sh \
 	tls-dns-bad-handshake.sh \
 	tls-permitted-peer-no-authmode.sh \
+	tls-name-check-identity.sh \
 	tls-receiver-abort.sh \
 	tls-missing-param-sender.sh \
 	tls-missing-param-receiver.sh
@@ -262,6 +263,18 @@ EXTRA_DIST=$(TESTS) \
 	tls-openssl-retry-state.c \
 	tls-request-no-tls.c \
 	tls-certs/ca.pem \
+	tls-certs/namecheck-good.pem \
+	tls-certs/namecheck-ou-first.pem \
+	tls-certs/namecheck-ou-last.pem \
+	tls-certs/namecheck-o-only.pem \
+	tls-certs/namecheck-two-cn.pem \
+	tls-certs/namecheck-uri-san.pem \
+	tls-certs/namecheck-email-san.pem \
+	tls-certs/namecheck-nul-san.pem \
+	tls-certs/namecheck-nl-san.pem \
+	tls-certs/namecheck-long-san.pem \
+	tls-certs/namecheck-key.pem \
+	tls-certs/gen-namecheck-certs.py \
 	tls-certs/cert.pem \
 	tls-certs/key.pem \
 	tls-certs/certchain.pem \
