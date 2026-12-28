@@ -2,9 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 . ${srcdir:=$(pwd)}/test-framework.sh
 
-startup_receiver -1 1 -2 2 -3 3
+export errorlog="error.$LIBRELP_DYN.log"
+startup_receiver -1 1 -2 2 -3 3 -e $TESTDIR/$errorlog
 $PYTHON ${srcdir}/session-limits.py || exit 1
 stop_receiver
+# The script is refused twice within seconds. Only the first refusal may be
+# reported, because reports are limited to one per minute.
+check_output "session limit (1) reached, connections refused since last report: 1" $TESTDIR/$errorlog
+if [ "$(grep -c 'session limit' $TESTDIR/$errorlog)" -ne 1 ]; then
+	printf 'FAIL: refused connections must be reported only once per minute\n'
+	cat $TESTDIR/$errorlog
+	exit 1
+fi
 
 actual_test() {
 	startup_receiver -l $TEST_TLS_LIB -T -a name \
