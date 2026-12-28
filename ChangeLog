@@ -1,4 +1,45 @@
 ----------------------------------------------------------------------
+Version 2.0.2 - 2026-12-28
+librelp 2.0.2 fixes the name check of TLS peers in tls.authmode "name".
+Listeners and clients are affected, with GnuTLS and with OpenSSL.
+
+We normally do not release security fixes over the holidays. We do so
+here because one reporter, maramadany (Mohammed al-Ramadany), announced
+in the report of December 24 that they would publish when a fix is
+available or 7 days after the report, whichever comes first. Seven days
+after the report is December 31. No date was agreed with us.
+
+Security fixes:
+- tls: a certificate for another name could pass as a permitted peer
+  [GHSA-8g48-c54p-7hm7]
+  The common name (CN) was taken from the first "CN=" text anywhere in
+  the certificate subject, also from inside another field such as OU or
+  O. It is now read from the CN attribute itself. The attacker needs a
+  certificate from a CA that librelp trusts and that signs a subject
+  field chosen by the applicant. rsyslog had the same flaw in its GnuTLS
+  driver (CVE-2026-146718).
+  BEHAVIOUR CHANGE: a certificate with more than one CN no longer matches
+  by CN; a matching DNS name in the certificate still works.
+  Workaround for older releases: use tls.authmode "fingerprint", or a CA
+  that is used only for RELP peers.
+  Found independently by:
+  - Rainer Gerhards of Adiscon, using Claude Code (Claude Mythos 5.2),
+    2026-11-16
+  - enclave.ai, 2026-11-26
+  - Rainer Gerhards of Adiscon, using OpenAI Codex (gpt-6-astra),
+    2026-12-08
+  - Tyler Graves (@NotACop38), using Hermes Agent (claude-opus-5-6),
+    2026-12-24
+  - Mohammed al-Ramadany (@maramadany), AI used, tool and model not
+    stated, 2026-12-24
+- tls: malformed DNS names in certificates are rejected
+  With GnuTLS, a DNS name with an embedded NUL byte was compared only up
+  to that byte. Such certificates are now rejected, as with OpenSSL. An
+  unreadable or overlong name also rejects the certificate.
+- tls: certificate names in error texts and in debug output have control
+  characters escaped
+
+----------------------------------------------------------------------
 Version 2.0.1 - 2026-12-23
 librelp 2.0.1 fixes a remotely triggerable crash that was introduced in
 2.0.0 (CVE-2026-151663). Only 2.0.0 is affected.
