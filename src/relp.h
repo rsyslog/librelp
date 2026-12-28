@@ -8,9 +8,6 @@
  *
  * Licensed under the Apache License, Version 2.0.
  * See COPYING.ASL20 for the license text.
- *
- * ALL CONTRIBUTORS PLEASE NOTE that by sending contributions, you assign
- * your copyright to Adiscon GmbH, Germany.
  */
 #ifndef RELP_H_INCLUDED
 #define	RELP_H_INCLUDED
@@ -136,6 +133,7 @@ struct relpEngine_s {
 	relpEngSrvLst_t *pSrvLstLast;
 	int lenSrvLst;
 	pthread_mutex_t mutSrvLst;
+	int runStarted; /* protected by mutSrvLst, set on first entry to relpEngineRun */
 
 	/* linked list of our sessions */
 	relpEngSessLst_t *pSessLstRoot;

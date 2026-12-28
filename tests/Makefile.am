@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 TEST_EXTENSIONS=.sh
-check_PROGRAMS=receive send chkseq have_tlslib msleep
+check_PROGRAMS=receive send chkseq have_tlslib msleep listener_bound_port
+
+listener_bound_port_SOURCES=listener-bound-port.c
+listener_bound_port_LDADD=../src/librelp.la $(socket_libs) $(pthread_libs)
+listener_bound_port_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(GNUTLS_CFLAGS) $(OPENSSL_CFLAGS) $(WARN_CFLAGS)
 
 if BUILD_STATIC
 check_PROGRAMS+=plain_send_sigpipe
@@ -164,6 +168,7 @@ TESTS=  selftest_receive_watchdog.sh \
 	receive-emptyconnect.sh \
 	$(SOURCE_BIND_TESTS) \
 	$(RDNS_TESTS)
+TESTS+=listener-bound-port.sh
 TESTS+=session-limits.sh
 TESTS+=syslog-callback-failure.sh
 TESTS+=socket-cloexec.sh

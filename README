@@ -7,3 +7,31 @@ doc/relp.md.
 TLS support needs OpenSSL 1.1.1 or newer, or GnuTLS 3.6.5 or newer.
 
 License: Apache License, Version 2.0 (see COPYING and COPYING.ASL20).
+
+Discovering a listener port
+---------------------------
+
+Use relpSrvSetLstnPort(server, (unsigned char *)"0") to let the kernel
+assign a TCP port. After relpEngineListnerConstructFinalize(engine, server)
+succeeds, query that listener before the first relpEngineRun(engine).
+The engine owns the server. Keep setup, the query, run and destruction
+serialized. The public declaration is in librelp.h. Include <sys/socket.h>
+for the address family constants.
+
+    unsigned short port;
+    relpRetVal rc = relpSrvGetBoundPort(server, AF_INET, &port);
+    if(rc == RELP_RET_OK)
+        printf("%u\n", (unsigned)port);
+
+The result is in host byte order. AF_INET and AF_INET6 select IPv4 and
+IPv6 sockets respectively. AF_UNSPEC includes all sockets on this listener.
+Multiple sockets can share one port. If they use different ports, query
+each family separately or configure a listener for one address. Publish a
+port only on success. A listening socket can accept TCP connections before
+the engine loop starts processing RELP messages.
+
+The function clears the output to zero on error, when supplied. It returns
+RELP_RET_NOT_FOUND for an absent family, RELP_RET_INVALID_PORT for multiple
+distinct matching ports, RELP_RET_INVALID_PARAM for invalid arguments or
+a call outside the setup phase, and RELP_RET_IO_ERR for a socket query
+failure.
