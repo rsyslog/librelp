@@ -360,7 +360,10 @@ relpOsslAsn1StrLen(const ASN1_STRING *const str)
 static int
 relpTcpGetCN_ossl(X509 *const cert, char *const namebuf, const size_t lenNamebuf)
 {
-	X509_NAME *const subj = X509_get_subject_name(cert);
+	/* OpenSSL 4 returns a const name. OpenSSL 1.1.1 does not yet accept one
+	 * in X509_NAME_get_index_by_NID(), hence the casts below (it only reads).
+	 */
+	const X509_NAME *const subj = X509_get_subject_name(cert);
 	unsigned char *utf8 = NULL;
 	int idx;
 	int len;
@@ -369,11 +372,11 @@ relpTcpGetCN_ossl(X509 *const cert, char *const namebuf, const size_t lenNamebuf
 	if(subj == NULL) {
 		return 1;
 	}
-	idx = X509_NAME_get_index_by_NID(subj, NID_commonName, -1);
+	idx = X509_NAME_get_index_by_NID((X509_NAME *) subj, NID_commonName, -1);
 	if(idx < 0) {
 		return 1;
 	}
-	if(X509_NAME_get_index_by_NID(subj, NID_commonName, idx) >= 0) {
+	if(X509_NAME_get_index_by_NID((X509_NAME *) subj, NID_commonName, idx) >= 0) {
 		return 3;
 	}
 	len = ASN1_STRING_to_UTF8(&utf8,
