@@ -7,6 +7,13 @@ if [ ! -d /proc/self/fdinfo ]; then
 	echo "SKIP: /proc/self/fdinfo not available"
 	exit 77
 fi
+# O_CLOEXEC as octal in the fdinfo flags. Most architectures use the generic
+# value, these do not (see asm/fcntl.h of each).
+case "$(uname -m)" in
+alpha|parisc*)	cloexec=10000000 ;;
+sparc*)		cloexec=20000000 ;;
+*)		cloexec=2000000 ;;
+esac
 startup_receiver $OPT_VERBOSE
 
 # hold one connection open so that the receiver has an accepted socket
@@ -20,8 +27,7 @@ for fd in /proc/$RECEIVE_PID/fd/*; do
 	socket:*)
 		nsock=$((nsock + 1))
 		flags=$(awk '/^flags:/ {print $2}' "/proc/$RECEIVE_PID/fdinfo/${fd##*/}")
-		# O_CLOEXEC is 02000000 (octal) in the fdinfo flags
-		if (( (8#$flags & 8#2000000) == 0 )); then
+		if (( (8#$flags & 8#$cloexec) == 0 )); then
 			echo "FAIL: socket fd ${fd##*/} is not close-on-exec (flags $flags)"
 			nfail=$((nfail + 1))
 		fi
