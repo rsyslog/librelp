@@ -172,6 +172,11 @@ TESTS+=listener-bound-port.sh
 TESTS+=session-limits.sh
 TESTS+=syslog-callback-failure.sh
 TESTS+=socket-cloexec.sh
+check_PROGRAMS+=api_misuse_noconnect
+api_misuse_noconnect_SOURCES=api-misuse-noconnect.c
+api_misuse_noconnect_LDADD=$(top_builddir)/src/librelp.la
+api_misuse_noconnect_CFLAGS=$(AM_CFLAGS) -I${top_srcdir}/src $(WARN_CFLAGS)
+TESTS+=api-misuse-noconnect.sh
 if BUILD_STATIC
 TESTS+=plain-send-sigpipe.sh
 TESTS+=txnr-wrap.sh
@@ -262,6 +267,7 @@ EXTRA_DIST=$(TESTS) \
 	tls-openssl-retry-state.sh \
 	tls-openssl-retry-state.c \
 	tls-request-no-tls.c \
+	api-misuse-noconnect.c \
 	tls-certs/ca.pem \
 	tls-certs/namecheck-good.pem \
 	tls-certs/namecheck-ou-first.pem \

@@ -643,6 +643,8 @@ relpEngineAcceptSess(relpEngine_t *const pThis, relpSrv_t *const pSrv, const int
 
 /* ------------------------------ end of internal functions ------------------------------ */
 
+static void dbgprintDummy(char LIBRELP_ATTR_UNUSED *fmt, ...) {}
+
 /** Construct a RELP engine instance
  * This is the first thing that a caller must do before calling any
  * RELP function. The relp engine must only destructed after all RELP
@@ -668,6 +670,7 @@ relpEngineConstruct(relpEngine_t **ppThis)
 		pThis->tls_lib = RELP_USE_GNUTLS;
 	#endif
 	pThis->protocolVersion = RELP_CURR_PROTOCOL_VERSION;
+	pThis->dbgprint = dbgprintDummy; /* callers need not set a debug hook */
 	pThis->maxSessions = 500;
 	pThis->openTimeout = 30;
 	pThis->idleTimeout = 3600;
@@ -731,7 +734,6 @@ relpEngineDestruct(relpEngine_t **ppThis)
 }
 
 
-static void dbgprintDummy(char LIBRELP_ATTR_UNUSED *fmt, ...) {}
 /* set a pointer to the debug function inside the engine. To reset a debug
  * function that already has been set, provide a NULL function pointer.
  * rgerhards, 2008-03-17
