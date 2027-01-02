@@ -1,4 +1,13 @@
 ----------------------------------------------------------------------
+Version 2.0.3 - unreleased
+- doc: AGENTS.md describes how to build, test and submit changes (#270)
+  It is written for AI coding agents and applies to all contributors:
+  security reports stay private (SECURITY.md), one topic and one commit
+  per pull request, tests for fixes, no incompatible API/ABI changes,
+  and commit messages that state verified facts. The release tarball
+  now includes AGENTS.md.
+
+----------------------------------------------------------------------
 Version 2.0.2 - 2026-12-28
 librelp 2.0.2 fixes the name check of TLS peers in tls.authmode "name".
 Listeners and clients are affected, with GnuTLS and with OpenSSL.
